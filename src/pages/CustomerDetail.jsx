@@ -16,7 +16,7 @@ import Modal from '../components/ui/Modal';
 import EmptyState from '../components/ui/EmptyState';
 import ConfirmDialog from '../components/ui/ConfirmDialog';
 import Progress from '../components/ui/Progress';
-import { Field, Input, Select } from '../components/ui/Field';
+import { Field, Input, Select, Textarea } from '../components/ui/Field';
 import CustomerFormModal from '../components/CustomerFormModal';
 import CustomerAccount from '../components/sales/CustomerAccount';
 import SaleDialog from '../components/sales/SaleDialog';
@@ -46,12 +46,15 @@ function AssignServiceModal({ open, onClose, customer, onAssigned }) {
   const { user, can } = useAuth();
   const canSale = can('sales', 'create');
   const canIncentive = can('incentives', 'manage');
+  const canManageSchedule = can('schedule', 'manage');
   const [services, setServices] = useState([]);
   const [members, setMembers] = useState([]);
   const [partners, setPartners] = useState([]);
   const [serviceId, setServiceId] = useState('');
   const [gstNumber, setGstNumber] = useState(''); // firm the work is for
   const [withSale, setWithSale] = useState(true);
+  const [scheduleNow, setScheduleNow] = useState(false);
+  const [schedule, setSchedule] = useState({});
   const [f, setF] = useState({});
   const [incentiveEdited, setIncentiveEdited] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -61,6 +64,8 @@ function AssignServiceModal({ open, onClose, customer, onAssigned }) {
     setServiceId('');
     setGstNumber(customer?.gsts?.length === 1 ? customer.gsts[0].gstNumber : '');
     setWithSale(canSale);
+    setScheduleNow(false);
+    setSchedule({ assignedTo: user._id, dueDate: localToday() });
     setIncentiveEdited(false);
     const partner = customer?.referredByPartner;
     setF({
@@ -70,8 +75,10 @@ function AssignServiceModal({ open, onClose, customer, onAssigned }) {
       incentiveMember: '', incentive: '',
     });
     api.get('/services', { params: { active: true } }).then((r) => setServices(r.data.services));
-    if (canSale) {
+    if (canSale || canManageSchedule) {
       api.get('/users', { params: { active: true } }).then((r) => setMembers(r.data.users)).catch(() => setMembers([]));
+    }
+    if (canSale) {
       api.get('/b2b/options').then((r) => {
         setPartners(r.data.data);
         // The customer's partner percentage, once the list (with %) has loaded.
@@ -82,6 +89,7 @@ function AssignServiceModal({ open, onClose, customer, onAssigned }) {
   }, [open]);
 
   const selected = services.find((s) => s._id === serviceId);
+  const willSchedule = scheduleNow && Boolean(selected?.tasks.length);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
   const pickService = (id) => {
     setServiceId(id);
@@ -108,6 +116,9 @@ function AssignServiceModal({ open, onClose, customer, onAssigned }) {
 
   const submit = async () => {
     if (withSale && total <= 0) return toast.error('Enter the professional fee and/or government fee');
+    if (willSchedule && (!schedule.assignedTo || !schedule.dueDate || schedule.dueDate < localToday())) {
+      return toast.error('Select a team member and a valid due date');
+    }
     setSaving(true);
     try {
       const sale = withSale ? {
@@ -116,8 +127,10 @@ function AssignServiceModal({ open, onClose, customer, onAssigned }) {
         referralAmount: referral,
         incentiveMember: canIncentive ? f.incentiveMember : '',
       } : undefined;
-      const { data } = await api.post(`/customers/${customer._id}/services`, { serviceId, gstNumber, sale });
-      toast.success(data.sale ? `Service assigned and sale ${data.sale.saleNo} created` : 'Service assigned — its tasks are now in Schedule Management');
+      const path = `/customers/${customer._id}/services`;
+      const { data } = await api.post(willSchedule ? `${path}/assign-and-schedule` : path, { serviceId, gstNumber, sale, ...(willSchedule && { schedule }) });
+      const result = data.sale ? `Service assigned and sale ${data.sale.saleNo} created` : 'Service assigned';
+      toast.success(data.scheduledCount ? `${result}. ${data.scheduledCount} tasks scheduled.` : result);
       onAssigned();
       onClose();
     } catch (err) {
@@ -134,11 +147,10 @@ function AssignServiceModal({ open, onClose, customer, onAssigned }) {
       size="lg"
       scroll
       title="Assign service"
-      description="Each task of the service will appear in Schedule Management as unscheduled work."
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button onClick={submit} disabled={!serviceId} loading={saving}>{withSale ? 'Assign & create sale' : 'Assign'}</Button>
+          <Button onClick={submit} disabled={!serviceId} loading={saving}>{willSchedule ? (withSale ? 'Assign, schedule & create sale' : 'Assign & schedule') : withSale ? 'Assign & create sale' : 'Assign'}</Button>
         </>
       }
     >
@@ -162,6 +174,27 @@ function AssignServiceModal({ open, onClose, customer, onAssigned }) {
               </li>
             ))}
           </ol>
+          {selected.tasks.length > 0 && (
+            <div className="mt-4 border-t border-zinc-200 pt-3">
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input type="checkbox" checked={scheduleNow} onChange={(e) => setScheduleNow(e.target.checked)} className="h-4 w-4 accent-zinc-900" />
+                Schedule all tasks now
+              </label>
+              {willSchedule && <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                {canManageSchedule ? (
+                  <Field label="Team member">
+                    <Select value={schedule.assignedTo} onChange={(e) => setSchedule((current) => ({ ...current, assignedTo: e.target.value }))}>
+                      <option value={user._id}>Myself ({user.name})</option>
+                      {members.filter((member) => member._id !== user._id).map((member) => <option key={member._id} value={member._id}>{member.name}</option>)}
+                    </Select>
+                  </Field>
+                ) : <Field label="Team member"><Input value={user.name} disabled /></Field>}
+                <Field label="Due date" required>
+                  <Input type="date" value={schedule.dueDate} min={localToday()} onChange={(e) => setSchedule((current) => ({ ...current, dueDate: e.target.value }))} />
+                </Field>
+              </div>}
+            </div>
+          )}
         </div>
       )}
 
@@ -231,6 +264,49 @@ function AssignServiceModal({ open, onClose, customer, onAssigned }) {
   );
 }
 
+function ServiceRemarks({ customerId, service, onClose, onSaved }) {
+  const [note, setNote] = useState('');
+  const [saving, setSaving] = useState(false);
+  const remarks = service.remarks || [];
+
+  const save = async (e) => {
+    e.preventDefault();
+    if (saving || !note.trim()) return;
+    setSaving(true);
+    try {
+      const { data } = await api.post(`/customers/${customerId}/services/${service._id}/remarks`, { note });
+      onSaved(data.remarks);
+      setNote('');
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal open onClose={onClose} scroll title="Service remarks" description={[service.service?.name, service.periodLabel, service.gstNumber].filter(Boolean).join(' · ')} footer={
+      <Button type="submit" form="service-remark" loading={saving} disabled={!note.trim()}>Add remark</Button>
+    }>
+      <form id="service-remark" onSubmit={save}>
+        <Field label="New remark">
+          <Textarea rows={3} maxLength={1000} required value={note} onChange={(e) => setNote(e.target.value)} disabled={saving} />
+        </Field>
+      </form>
+      {remarks.length > 0 ? (
+        <ul className="mt-4 divide-y divide-zinc-100">
+          {[...remarks].reverse().map((remark) => (
+            <li key={remark._id} className="py-2 text-sm">
+              <div className="text-xs font-medium text-zinc-500">{remark.author?.name || 'Team member'} · {formatDate(remark.date)}</div>
+              <p className="mt-1 whitespace-pre-wrap break-words">{remark.note}</p>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="mt-4 text-sm text-zinc-500">No remarks yet.</p>}
+    </Modal>
+  );
+}
+
 export default function CustomerDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -245,6 +321,7 @@ export default function CustomerDetail() {
   const [removingService, setRemovingService] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [remarksServiceId, setRemarksServiceId] = useState(null);
 
   const load = () =>
     api.get(`/customers/${id}`).then((r) => setData(r.data)).catch((err) => {
@@ -287,6 +364,7 @@ export default function CustomerDetail() {
 
   if (!data) return <Spinner />;
   const { customer, services } = data;
+  const remarksService = services.find((service) => service._id === remarksServiceId);
 
   return (
     <div>
@@ -361,6 +439,9 @@ export default function CustomerDetail() {
                       {s.done}/{s.total} done · {s.scheduled} scheduled · assigned {formatDate(s.createdAt)}
                     </div>
                     <Progress done={s.done} total={s.total} className="mt-1.5 max-w-56" />
+                    <button type="button" className="mt-2 text-xs font-medium text-zinc-700 underline" onClick={() => setRemarksServiceId(s._id)}>
+                      Remarks{s.remarks?.length ? ` (${s.remarks.length})` : ''}
+                    </button>
                   </div>
                   {s.billing !== undefined && (
                     s.billing ? (
@@ -399,6 +480,16 @@ export default function CustomerDetail() {
         preset={billing && { customer: id, customerService: billing._id, title: [billing.service?.name, billing.periodLabel].filter(Boolean).join(' · '), professionalFee: billing.service?.price || '' }}
         onSaved={() => { load(); setAccountKey((k) => k + 1); }}
       />
+      {remarksService && <ServiceRemarks
+        key={remarksService._id}
+        customerId={id}
+        service={remarksService}
+        onClose={() => setRemarksServiceId(null)}
+        onSaved={(remarks) => setData((current) => ({
+          ...current,
+          services: current.services.map((service) => service._id === remarksService._id ? { ...service, remarks } : service),
+        }))}
+      />}
       <CustomerFormModal open={editOpen} onClose={() => setEditOpen(false)} customer={customer} onSaved={load} />
       <AssignServiceModal open={assignOpen} onClose={() => setAssignOpen(false)} customer={customer} onAssigned={load} />
       <ConfirmDialog

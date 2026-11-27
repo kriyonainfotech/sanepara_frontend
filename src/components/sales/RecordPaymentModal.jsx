@@ -18,7 +18,7 @@ import FirmSelect from '../FirmSelect';
  * - OR Direct Collection / New Work without needing a pre-existing sale or service
  * - OR Advance / On-Account payment
  */
-export default function RecordPaymentModal({ open, onClose, onDone, initialCustomer, initialSale }) {
+export default function RecordPaymentModal({ open, onClose, onDone, initialCustomer, initialSale, outstandingCustomer }) {
   const [tab, setTab] = useState('pending'); // 'pending' | 'direct'
   const [sales, setSales] = useState(null);
   const [search, setSearch] = useState('');
@@ -66,18 +66,25 @@ export default function RecordPaymentModal({ open, onClose, onDone, initialCusto
     if (!open) return;
     setSearch('');
     setSelectedSale(initialSale || null);
-    setTab(initialSale ? 'pending' : 'pending');
+    setTab('pending');
     setSales(null);
 
     // Load open sales
-    api.get('/sales', { params: { status: 'open', from: '2000-01-01', to: localToday() } })
+    const controller = new AbortController();
+    const params = outstandingCustomer
+      ? { status: 'open', allPending: true, customer: outstandingCustomer._id, channel: 'b2c' }
+      : { status: 'open', from: '2000-01-01', to: localToday() };
+    api.get('/sales', { params, signal: controller.signal })
       .then((r) => {
         setSales(r.data.data || []);
       })
       .catch((err) => {
+        if (controller.signal.aborted) return;
         toast.error(errorMessage(err));
         setSales([]);
       });
+
+    if (outstandingCustomer) return () => controller.abort();
 
     // Load customers and company services for direct payment
     api.get('/customers/options').then((r) => setCustomers(r.data.data || [])).catch(() => setCustomers([]));
@@ -100,7 +107,8 @@ export default function RecordPaymentModal({ open, onClose, onDone, initialCusto
       note: '',
       isAdvance: false,
     });
-  }, [open, initialCustomer, initialSale]);
+    return () => controller.abort();
+  }, [open, initialCustomer, initialSale, outstandingCustomer]);
 
   // When a sale is selected in pending tab, initialise its payment fields
   useEffect(() => {
@@ -278,7 +286,9 @@ export default function RecordPaymentModal({ open, onClose, onDone, initialCusto
       description={
         selectedSale
           ? `Record payment on ${selectedSale.saleNo} · ${selectedSale.customer?.businessName || ''}`
-          : 'Record payment against an existing pending sale or add a direct payment.'
+          : outstandingCustomer
+            ? `Select a pending sale for ${outstandingCustomer.businessName}.`
+            : 'Record payment against an existing pending sale or add a direct payment.'
       }
       footer={
         selectedSale ? (
@@ -316,7 +326,7 @@ export default function RecordPaymentModal({ open, onClose, onDone, initialCusto
       }
     >
       {/* Tab Switcher (when not in middle of collecting on a specific selected sale) */}
-      {!selectedSale && (
+      {!selectedSale && !outstandingCustomer && (
         <div className="mb-4 flex rounded-lg bg-zinc-100 p-1 text-sm font-medium">
           <button
             type="button"
@@ -449,6 +459,7 @@ export default function RecordPaymentModal({ open, onClose, onDone, initialCusto
               <p className="text-sm text-zinc-500 mb-2">
                 {sales.length ? 'No matching pending sales.' : 'No pending payments found.'}
               </p>
+              {!outstandingCustomer && <>
               <p className="text-xs text-zinc-400 mb-4">
                 Want to record payment without an existing sale or service?
               </p>
@@ -463,6 +474,7 @@ export default function RecordPaymentModal({ open, onClose, onDone, initialCusto
               >
                 Record Direct Payment
               </Button>
+              </>}
             </div>
           ) : (
             <div className="divide-y divide-zinc-100 rounded-xl border border-zinc-200">
@@ -491,7 +503,7 @@ export default function RecordPaymentModal({ open, onClose, onDone, initialCusto
             </div>
           )}
 
-          <div className="mt-4 flex items-center justify-between rounded-lg bg-zinc-50 px-4 py-2.5 text-xs text-zinc-600">
+          {!outstandingCustomer && <div className="mt-4 flex items-center justify-between rounded-lg bg-zinc-50 px-4 py-2.5 text-xs text-zinc-600">
             <span>Customer has no existing sale or need to record direct payment?</span>
             <Button
               size="sm"
@@ -503,7 +515,7 @@ export default function RecordPaymentModal({ open, onClose, onDone, initialCusto
             >
               Direct Payment →
             </Button>
-          </div>
+          </div>}
         </div>
       ) : (
         /* --- VIEW 3: Direct Payment / New Work Form --- */

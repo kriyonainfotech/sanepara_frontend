@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { Check, ChevronsUpDown, Search } from 'lucide-react';
+import { Check, ChevronsUpDown, Plus, Search } from 'lucide-react';
 import Popover from '../ui/Popover';
 
 // Searchable single-select, e.g. the customer filter.
-export default function SearchSelect({ options, value, onChange, allLabel = 'All', placeholder = 'Search…', className = '', width = 'w-48' }) {
+export default function SearchSelect({ options, value, onChange, addLabel, onAdd, allLabel = 'All', placeholder = 'Search…', className = '', width = 'w-48' }) {
   const [q, setQ] = useState('');
   const selected = options.find((o) => o.value === value);
   const shown = options.filter((o) => o.label.toLowerCase().includes(q.trim().toLowerCase()));
@@ -42,6 +42,12 @@ export default function SearchSelect({ options, value, onChange, allLabel = 'All
                 ))
               )}
             </div>
+            {onAdd && (
+              <button type="button" onClick={() => { setQ(''); close(); onAdd(); }} className="mt-1 flex w-full items-center gap-2 border-t border-zinc-100 px-2 py-2 text-left text-sm font-medium hover:bg-zinc-100">
+                <Plus className="h-4 w-4 shrink-0" />
+                {addLabel}
+              </button>
+            )}
           </>
         );
       }}

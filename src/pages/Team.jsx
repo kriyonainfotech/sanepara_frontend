@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
-import { Pencil, Plus, Trash2, UserCog } from 'lucide-react';
+import { History, Pencil, Plus, Trash2, UserCog } from 'lucide-react';
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { formatDate, formatMoney, ROLE_LABEL } from '../lib/format';
@@ -137,12 +137,60 @@ function MemberFormModal({ open, onClose, member, onSaved }) {
   );
 }
 
+function ActivityLog({ member, onClose }) {
+  const [entries, setEntries] = useState(null);
+  const [error, setError] = useState('');
+  const [offset, setOffset] = useState(0);
+  const [nextOffset, setNextOffset] = useState(null);
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api.get(`/users/${member._id}/activity`, { params: { offset, remaining: offset > 0 }, signal: controller.signal })
+      .then(({ data }) => {
+        if (controller.signal.aborted) return;
+        setEntries((previous) => offset === 0 ? data.entries : [...previous, ...data.entries]);
+        setNextOffset(data.nextOffset ?? null);
+      })
+      .catch((err) => { if (!controller.signal.aborted) setError(errorMessage(err)); });
+    return () => controller.abort();
+  }, [member._id, offset, retry]);
+
+  return (
+    <Modal open onClose={onClose} title={`Activity Log · ${member.name}`} size="lg" scroll footer={
+      error
+        ? <Button variant="secondary" onClick={() => { setError(''); setRetry((count) => count + 1); }}>Retry</Button>
+        : nextOffset !== null && <Button variant="secondary" onClick={() => setOffset(nextOffset)} loading={offset === nextOffset}>Load more</Button>
+    }>
+      {error && <p role="alert" className="mb-2 text-sm text-rose-700">{error}</p>}
+      {!entries ? !error && <Spinner /> : entries.length === 0 ? (
+        <p className="text-sm text-zinc-500">No recorded activity.</p>
+      ) : (
+        <ul className="divide-y divide-zinc-100">
+          {entries.map((entry, index) => (
+            <li key={index} className="py-3 text-sm">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                <span className="font-medium">{entry.action}</span>
+                <time className="text-xs text-zinc-500">{new Date(entry.date).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</time>
+              </div>
+              <div className="text-zinc-600">{entry.title}</div>
+              {Number.isFinite(entry.amount) && <div className="text-zinc-600">{formatMoney(entry.amount)}</div>}
+              {entry.note && <p className="mt-1 whitespace-pre-wrap break-words text-zinc-600">{entry.note}</p>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Modal>
+  );
+}
+
 export default function Team() {
   const { user: me, can, isSuperAdmin } = useAuth();
   const [users, setUsers] = useState(null);
   const [editing, setEditing] = useState(null);
   const [formOpen, setFormOpen] = useState(false);
   const [deleting, setDeleting] = useState(null);
+  const [activityMember, setActivityMember] = useState(null);
 
   const load = () => api.get('/users').then((r) => setUsers(r.data.users));
   useEffect(() => { load(); }, []);
@@ -153,6 +201,7 @@ export default function Team() {
   const canDelete = (u) => can('team', 'delete') && (isSuperAdmin || u.role === 'team') && u._id !== me._id;
   const actions = (u) => (
     <>
+      {isSuperAdmin && <Button variant="ghost" size="icon" onClick={() => setActivityMember(u)} title="Activity Log" aria-label={`Activity Log for ${u.name}`}><History className="h-4 w-4" /></Button>}
       {canEdit(u) && <Button variant="ghost" size="icon" onClick={() => openForm(u)} title="Edit"><Pencil className="h-4 w-4" /></Button>}
       {canDelete(u) && <Button variant="ghost" size="icon" onClick={() => setDeleting(u)} title="Delete" className="hover:!text-red-600"><Trash2 className="h-4 w-4" /></Button>}
     </>
@@ -252,6 +301,7 @@ export default function Team() {
       </Card>
 
       <MemberFormModal open={formOpen} onClose={() => setFormOpen(false)} member={editing} onSaved={load} />
+      {activityMember && <ActivityLog key={activityMember._id} member={activityMember} onClose={() => setActivityMember(null)} />}
       <ConfirmDialog open={!!deleting} onClose={() => setDeleting(null)} onConfirm={remove} title={`Delete ${deleting?.name}?`}
         message="They will be removed from the team and can no longer log in. Their past tasks, attendance, sales and salary records stay as they are." />
     </div>

@@ -13,6 +13,7 @@ import Badge from '../components/ui/Badge';
 import Modal from '../components/ui/Modal';
 import Spinner from '../components/ui/Spinner';
 import EmptyState from '../components/ui/EmptyState';
+import ConfirmDialog from '../components/ui/ConfirmDialog';
 import UpiQr from '../components/UpiQr';
 import { Field, Input } from '../components/ui/Field';
 
@@ -32,13 +33,16 @@ function printNode(node, title) {
 
 function InvoiceDocument({ invoice, payments, firm }) {
   const sale = invoice.sale;
+  const sales = invoice.sales || [sale];
+  const totals = invoice.totals || sale;
   const c = sale.customer || {};
   // Billed firm: the sale's GSTIN with the customer's current details for it (old sales: none).
   const firm_ = sale.gstNumber ? { firmName: sale.firmName, ownerName: sale.ownerName, ...c.gsts?.find((g) => g.gstNumber === sale.gstNumber), gstNumber: sale.gstNumber } : null;
-  const rows = [
-    sale.professionalFee > 0 && { label: sale.service?.name ? `${sale.service.name} — ${sale.title}` : sale.title, sub: 'Professional fee', amount: sale.professionalFee },
-    sale.govtFee > 0 && { label: 'Government fee', sub: 'Paid to government on your behalf', amount: sale.govtFee },
-  ].filter(Boolean);
+  const rows = sales.map((item) => ({
+    label: item.service?.name && item.service.name !== item.title ? `${item.service.name} — ${item.title}` : item.title,
+    sub: `${item.saleNo} · Professional fee ${formatMoney(item.professionalFee)} · Government fee ${formatMoney(item.govtFee)}`,
+    amount: item.totalAmount,
+  }));
 
   return (
     <div className="bg-white p-4 text-sm text-zinc-800 sm:p-8">
@@ -53,7 +57,6 @@ function InvoiceDocument({ invoice, payments, firm }) {
           <div className="text-2xl font-bold tracking-tight text-zinc-900">INVOICE</div>
           <div className="mt-1 text-xs text-zinc-500">No. <b className="text-zinc-800">{invoice.invoiceNo}</b></div>
           <div className="text-xs text-zinc-500">Date: <b className="text-zinc-800">{longDay(invoice.invoiceDate)}</b></div>
-          <div className="text-xs text-zinc-500">Sale ref: {sale.saleNo}</div>
         </div>
       </div>
 
@@ -97,10 +100,10 @@ function InvoiceDocument({ invoice, payments, firm }) {
           )}
         </div>
         <div className="w-full space-y-1 text-sm sm:w-64">
-          <div className="flex justify-between"><span className="text-zinc-500">Total</span><b className="tabular-nums">{formatMoney(sale.totalAmount)}</b></div>
-          <div className="flex justify-between"><span className="text-zinc-500">Received</span><span className="tabular-nums">{formatMoney(sale.receivedAmount)}</span></div>
-          {sale.discountAmount > 0 && <div className="flex justify-between"><span className="text-zinc-500">Discount</span><span className="tabular-nums">{formatMoney(sale.discountAmount)}</span></div>}
-          <div className="flex justify-between border-t border-zinc-200 pt-1.5 text-base"><span className="font-semibold">Balance due</span><b className="tabular-nums">{formatMoney(sale.balance)}</b></div>
+          <div className="flex justify-between"><span className="text-zinc-500">Total</span><b className="tabular-nums">{formatMoney(totals.totalAmount)}</b></div>
+          <div className="flex justify-between"><span className="text-zinc-500">Received</span><span className="tabular-nums">{formatMoney(totals.receivedAmount)}</span></div>
+          {totals.discountAmount > 0 && <div className="flex justify-between"><span className="text-zinc-500">Discount</span><span className="tabular-nums">{formatMoney(totals.discountAmount)}</span></div>}
+          <div className="flex justify-between border-t border-zinc-200 pt-1.5 text-base"><span className="font-semibold">Balance due</span><b className="tabular-nums">{formatMoney(totals.balance)}</b></div>
         </div>
       </div>
 
@@ -110,10 +113,10 @@ function InvoiceDocument({ invoice, payments, firm }) {
           {firm.invoiceTerms && <p className="whitespace-pre-line">{firm.invoiceTerms}</p>}
           <p className="mt-3 text-[10px] text-zinc-400">This is a computer generated invoice.</p>
         </div>
-        {sale.balance > 0 && firm.upiId && (
+        {totals.balance > 0 && firm.upiId && (
           <div className="text-center">
-            <UpiQr upiId={firm.upiId} name={firm.upiName || firm.name} amount={sale.balance} note={invoice.invoiceNo} size={110} />
-            <div className="mt-1 text-[10px] text-zinc-500">Scan to pay {formatMoney(sale.balance)}</div>
+            <UpiQr upiId={firm.upiId} name={firm.upiName || firm.name} amount={totals.balance} note={invoice.invoiceNo} size={110} />
+            <div className="mt-1 text-[10px] text-zinc-500">Scan to pay {formatMoney(totals.balance)}</div>
             <div className="text-[10px] text-zinc-400">{firm.upiId}</div>
           </div>
         )}
@@ -165,15 +168,45 @@ export function InvoiceView({ invoiceId, onClose, onChanged }) {
 }
 
 export default function Invoices() {
+  const { can } = useAuth();
   const [month, setMonth] = useState(localToday().slice(0, 7));
   const [search, setSearch] = useState('');
   const [q, setQ] = useState('');
   const [data, setData] = useState(null);
   const [viewing, setViewing] = useState(null);
+  const [selected, setSelected] = useState([]);
+  const [confirmCombine, setConfirmCombine] = useState(false);
+  const [combining, setCombining] = useState(false);
 
   useEffect(() => { const t = setTimeout(() => setQ(search), 300); return () => clearTimeout(t); }, [search]);
   const load = useCallback(() => api.get('/invoices', { params: { ...(month && { month }), ...(q && { search: q }) } }).then((r) => setData(r.data)), [month, q]);
-  useEffect(() => { setData(null); load(); }, [load]);
+  useEffect(() => { setSelected([]); setData(null); load(); }, [load]);
+
+  const combine = async () => {
+    setCombining(true);
+    try {
+      const { data: result } = await api.post('/invoices/combine', { invoiceIds: selected });
+      setConfirmCombine(false);
+      setSelected([]);
+      setViewing(result.id);
+      toast.success(result.message);
+      await load();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setCombining(false);
+    }
+  };
+
+  const selectInvoice = (invoice) => can('invoices', 'create') && !invoice.grouped && (
+    <input type="checkbox" aria-label={`Select ${invoice.invoiceNo}`} checked={selected.includes(invoice._id)}
+      onClick={(e) => e.stopPropagation()}
+      onChange={(e) => setSelected((ids) => e.target.checked ? [...ids, invoice._id] : ids.filter((id) => id !== invoice._id))}
+      className="h-4 w-4 accent-zinc-900" />
+  );
+  const work = (invoice) => (invoice.sales || [invoice.sale].filter(Boolean)).map((sale) => (
+    <div key={sale._id} className="text-xs text-zinc-500">{sale.saleNo} · {sale.title}</div>
+  ));
 
   const s = data?.stats;
   return (
@@ -194,6 +227,7 @@ export default function Invoices() {
           <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search invoice no, customer, work…" className="pl-9" />
         </div>
         {month && <Button variant="ghost" size="sm" onClick={() => setMonth('')}>Show all months</Button>}
+        {selected.length > 0 && <Button size="sm" disabled={selected.length < 2} onClick={() => setConfirmCombine(true)}>Combine invoices ({selected.length})</Button>}
       </div>
       <Card className="overflow-hidden">
         {!data ? <Spinner /> : data.data.length === 0 ? (
@@ -203,18 +237,19 @@ export default function Invoices() {
           {/* Phones & tablets: cards */}
           <div className="grid gap-3 p-4 sm:grid-cols-2 lg:hidden">
             {data.data.map((i) => (
-              <button key={i._id} type="button" onClick={() => setViewing(i._id)} className="flex flex-col rounded-xl border border-zinc-200 p-4 text-left transition-colors hover:bg-zinc-50/60">
+              <div key={i._id} className="flex flex-col rounded-xl border border-zinc-200 p-4 text-left">
                 <div className="flex w-full items-start justify-between gap-3">
                   <div><div className="font-medium">{i.invoiceNo}</div><div className="text-xs text-zinc-500">{shortDay(i.invoiceDate)}</div></div>
-                  <Badge tone={SALE_STATUS_TONE[i.sale?.status]}>{i.sale?.status}</Badge>
+                  <div className="flex items-center gap-3"><Badge tone={SALE_STATUS_TONE[i.status || i.sale?.status]}>{i.status || i.sale?.status}</Badge>{selectInvoice(i)}</div>
                 </div>
                 <div className="mt-2 font-medium">{i.sale?.firmName || i.sale?.customer?.businessName}</div>
-                <div className="text-xs text-zinc-500">{i.sale?.saleNo} · {i.sale?.title}</div>
+                {work(i)}
                 <div className="mt-3 grid w-full grid-cols-2 gap-2 text-center tabular-nums">
-                  <div className="rounded-lg bg-zinc-50 py-2"><div className="text-[10px] font-semibold uppercase text-zinc-400">Amount</div><div className="font-semibold">{formatMoney(i.sale?.totalAmount)}</div></div>
-                  <div className="rounded-lg bg-zinc-50 py-2"><div className="text-[10px] font-semibold uppercase text-zinc-400">Balance</div><div className={`font-semibold ${i.sale?.balance > 0 ? 'text-rose-600' : 'text-zinc-400'}`}>{formatMoney(i.sale?.balance)}</div></div>
+                  <div className="rounded-lg bg-zinc-50 py-2"><div className="text-[10px] font-semibold uppercase text-zinc-400">Amount</div><div className="font-semibold">{formatMoney((i.totals || i.sale)?.totalAmount)}</div></div>
+                  <div className="rounded-lg bg-zinc-50 py-2"><div className="text-[10px] font-semibold uppercase text-zinc-400">Balance</div><div className={`font-semibold ${(i.totals || i.sale)?.balance > 0 ? 'text-rose-600' : 'text-zinc-400'}`}>{formatMoney((i.totals || i.sale)?.balance)}</div></div>
                 </div>
-              </button>
+                <Button className="mt-3 self-end" size="sm" variant="secondary" icon={Printer} onClick={() => setViewing(i._id)}>Open</Button>
+              </div>
             ))}
           </div>
 
@@ -227,11 +262,11 @@ export default function Invoices() {
             <tbody className="divide-y divide-zinc-100">
               {data.data.map((i) => (
                 <tr key={i._id} className="cursor-pointer hover:bg-zinc-50/60" onClick={() => setViewing(i._id)}>
-                  <td className="px-5 py-3"><div className="font-medium">{i.invoiceNo}</div><div className="text-xs text-zinc-500">{shortDay(i.invoiceDate)}</div></td>
-                  <td className="px-3 py-3"><div className="font-medium">{i.sale?.firmName || i.sale?.customer?.businessName}</div>{i.sale?.firmName && i.sale.firmName !== i.sale.customer?.businessName && <div className="text-xs text-zinc-400">Account of {i.sale.customer?.businessName}</div>}<div className="text-xs text-zinc-500">{i.sale?.saleNo} · {i.sale?.title}</div></td>
-                  <td className="px-3 py-3 text-right tabular-nums">{formatMoney(i.sale?.totalAmount)}</td>
-                  <td className={`px-3 py-3 text-right font-semibold tabular-nums ${i.sale?.balance > 0 ? 'text-rose-600' : 'text-zinc-400'}`}>{formatMoney(i.sale?.balance)}</td>
-                  <td className="px-3 py-3"><Badge tone={SALE_STATUS_TONE[i.sale?.status]}>{i.sale?.status}</Badge></td>
+                  <td className="px-5 py-3"><div className="flex items-center gap-3">{selectInvoice(i)}<div><div className="font-medium">{i.invoiceNo}</div><div className="text-xs text-zinc-500">{shortDay(i.invoiceDate)}</div></div></div></td>
+                  <td className="px-3 py-3"><div className="font-medium">{i.sale?.firmName || i.sale?.customer?.businessName}</div>{i.sale?.firmName && i.sale.firmName !== i.sale.customer?.businessName && <div className="text-xs text-zinc-400">Account of {i.sale.customer?.businessName}</div>}{work(i)}</td>
+                  <td className="px-3 py-3 text-right tabular-nums">{formatMoney((i.totals || i.sale)?.totalAmount)}</td>
+                  <td className={`px-3 py-3 text-right font-semibold tabular-nums ${(i.totals || i.sale)?.balance > 0 ? 'text-rose-600' : 'text-zinc-400'}`}>{formatMoney((i.totals || i.sale)?.balance)}</td>
+                  <td className="px-3 py-3"><Badge tone={SALE_STATUS_TONE[i.status || i.sale?.status]}>{i.status || i.sale?.status}</Badge></td>
                   <td className="px-5 py-3 text-right"><Button size="sm" variant="secondary" icon={Printer}>Open</Button></td>
                 </tr>
               ))}
@@ -241,6 +276,10 @@ export default function Invoices() {
         )}
       </Card>
       <InvoiceView invoiceId={viewing} onClose={() => setViewing(null)} onChanged={load} />
+      <ConfirmDialog open={confirmCombine} onClose={() => { if (!combining) setConfirmCombine(false); }}
+        onConfirm={combine} loading={combining} danger={false} title="Combine invoices?"
+        message="The oldest invoice number will cover all selected services. Each sale and its payments will stay linked to that invoice."
+        confirmText="Combine invoices" />
     </div>
   );
 }

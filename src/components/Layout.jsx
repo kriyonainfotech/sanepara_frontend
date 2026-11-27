@@ -4,6 +4,7 @@ import { ChevronsUpDown, KeyRound, LogOut, Menu, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { navFor } from '../lib/nav';
 import { ROLE_LABEL } from '../lib/format';
+import { api } from '../lib/api';
 import Avatar from './ui/Avatar';
 import ChangePasswordModal from './ChangePasswordModal';
 import ClockPill from './attendance/ClockPill';
@@ -59,7 +60,7 @@ function UserMenu() {
   );
 }
 
-function Sidebar({ onNavigate }) {
+function Sidebar({ onNavigate, hasNewSupport }) {
   const auth = useAuth();
   return (
     <div className="flex h-full flex-col">
@@ -85,6 +86,7 @@ function Sidebar({ onNavigate }) {
                     <>
                       <Icon className="h-4 w-4 shrink-0 opacity-80" />
                       <span className="flex-1 truncate">{label}</span>
+                      {to === '/support-queries' && hasNewSupport && <span className="rounded bg-red-100 px-1.5 py-px text-[10px] font-semibold text-red-800">New</span>}
                       {!ready && (
                         <span className={`rounded px-1.5 py-px text-[9px] font-semibold uppercase tracking-wide ring-1 ${isActive ? 'text-zinc-300 ring-zinc-700' : 'text-zinc-400 ring-zinc-200'}`}>
                           Soon
@@ -105,14 +107,25 @@ function Sidebar({ onNavigate }) {
 
 export default function Layout() {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [hasNewSupport, setHasNewSupport] = useState(false);
+  const { isSuperAdmin } = useAuth();
   const { pathname } = useLocation();
   useEffect(() => setMobileOpen(false), [pathname]);
+  useEffect(() => {
+    if (!isSuperAdmin) return;
+    const controller = new AbortController();
+    const load = () => api.get('/support-queries/new', { signal: controller.signal })
+      .then(({ data }) => setHasNewSupport(data.hasNew)).catch(() => {});
+    load();
+    const timer = setInterval(load, 30000);
+    return () => { controller.abort(); clearInterval(timer); };
+  }, [isSuperAdmin, pathname]);
 
   return (
     <AttendanceProvider>
     <div className="flex h-full">
       <aside className="hidden w-64 shrink-0 border-r border-zinc-200 bg-white lg:block">
-        <Sidebar />
+        <Sidebar hasNewSupport={hasNewSupport} />
       </aside>
 
       {mobileOpen && (
@@ -122,7 +135,7 @@ export default function Layout() {
             <button onClick={() => setMobileOpen(false)} className="absolute right-3 top-4 rounded-md p-1.5 text-zinc-500 hover:bg-zinc-100">
               <X className="h-4 w-4" />
             </button>
-            <Sidebar onNavigate={() => setMobileOpen(false)} />
+            <Sidebar hasNewSupport={hasNewSupport} onNavigate={() => setMobileOpen(false)} />
           </aside>
         </div>
       )}

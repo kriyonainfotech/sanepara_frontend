@@ -211,7 +211,7 @@ export default function Expenses() {
                     </div>
                     <div className="mt-2 flex flex-wrap gap-1.5"><Badge tone="violet">{e.account}</Badge><Badge>{e.mode}</Badge>{e.bank && <Badge tone="blue">{e.bank.name}</Badge>}</div>
                     {(e.note || e.createdBy?.name) && <div className="mt-2 text-xs text-zinc-500">{e.note}{e.createdBy?.name ? `${e.note ? ' · ' : ''}by ${e.createdBy.name}` : ''}</div>}
-                    {(can('expenses', 'edit') || can('expenses', 'delete')) && (
+                    {e.source !== 'b2b' && (can('expenses', 'edit') || can('expenses', 'delete')) && (
                       <div className="mt-auto flex justify-end gap-1 pt-2">
                         {can('expenses', 'edit') && <Button size="icon" variant="ghost" onClick={() => setEditing(e)}><Pencil className="h-4 w-4" /></Button>}
                         {can('expenses', 'delete') && <Button size="icon" variant="ghost" onClick={() => setDeleting(e)} className="hover:!text-red-600"><Trash2 className="h-4 w-4" /></Button>}
@@ -246,8 +246,8 @@ export default function Expenses() {
                       <td className="whitespace-nowrap px-3 py-3 text-right font-semibold tabular-nums">{formatMoney(e.amount)}</td>
                       <td className="px-5 py-1.5">
                         <div className="flex justify-end gap-0.5 opacity-60 transition group-hover:opacity-100">
-                          {can('expenses', 'edit') && <Button size="icon" variant="ghost" onClick={() => setEditing(e)}><Pencil className="h-3.5 w-3.5" /></Button>}
-                          {can('expenses', 'delete') && <Button size="icon" variant="ghost" onClick={() => setDeleting(e)} className="hover:!text-red-600"><Trash2 className="h-3.5 w-3.5" /></Button>}
+                          {e.source !== 'b2b' && can('expenses', 'edit') && <Button size="icon" variant="ghost" onClick={() => setEditing(e)}><Pencil className="h-3.5 w-3.5" /></Button>}
+                          {e.source !== 'b2b' && can('expenses', 'delete') && <Button size="icon" variant="ghost" onClick={() => setDeleting(e)} className="hover:!text-red-600"><Trash2 className="h-3.5 w-3.5" /></Button>}
                         </div>
                       </td>
                     </tr>

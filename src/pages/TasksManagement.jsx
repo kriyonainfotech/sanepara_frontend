@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
-import { AlertTriangle, CalendarDays, Eye, FilterX, Layers, MoreHorizontal, Pencil, Plus, Search, Trash, X } from 'lucide-react';
+import { AlertTriangle, CalendarDays, CheckCheck, ChevronDown, Eye, FilterX, Layers, MoreHorizontal, Pencil, Plus, Search, Trash, X } from 'lucide-react';
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { localToday, monthEndKey, monthStartKey, monthLabel, shortDay } from '../lib/format';
 import { formatTime, groupByBunch, isDone, sortTasks } from '../lib/taskConfig';
+import SupportTaskBadge from '../components/tasks/SupportTaskBadge';
 import Progress from '../components/ui/Progress';
 import Button from '../components/ui/Button';
 import Checkbox from '../components/ui/Checkbox';
@@ -44,9 +45,12 @@ export default function TasksManagement() {
   const [client, setClient] = useState('all');
   const [assignee, setAssignee] = useState('all');
 
-  const [tasks, setTasks] = useState(null);
+  const [taskResult, setTaskResult] = useState(null);
+  const taskRequest = useRef(0);
+  const [refresh, setRefresh] = useState(0);
   const [calendar, setCalendar] = useState({});
   const [selected, setSelected] = useState([]);
+  const [expandedServices, setExpandedServices] = useState({});
   const [dialog, setDialog] = useState(null); // { task? }
   const [viewId, setViewId] = useState(null);
   const [reasonsTask, setReasonsTask] = useState(null);
@@ -54,6 +58,8 @@ export default function TasksManagement() {
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkDate, setBulkDate] = useState('');
   const [busy, setBusy] = useState(false);
+  const [markAllOpen, setMarkAllOpen] = useState(false);
+  const [markingAll, setMarkingAll] = useState(false);
 
   const otherSuperAdmins = useMemo(() => members.filter((m) => m.role === 'superadmin' && m._id !== user._id), [members, user._id]);
 
@@ -73,15 +79,15 @@ export default function TasksManagement() {
 
   // Switching tab resets filters to today, like the original.
   const switchTab = (key) => {
+    if (key === tab) return;
     setTab(key);
     localStorage.setItem(TAB_KEY, key);
     setText(''); setSearch(''); setStatus('all'); setClient('all'); setAssignee('all');
-    setRange({ from: today, to: today }); setCalMonth(today); setSelected([]); setTasks(null);
+    setRange({ from: today, to: today }); setCalMonth(today); setSelected([]);
   };
 
   const scope = useMemo(() => {
-    const p = { type: tab === 'Superadmin' ? 'Personal' : tab };
-    if (tab === 'Personal') p.assignedTo = user._id;
+    const p = tab === 'Personal' ? { assignedTo: user._id } : { type: tab === 'Superadmin' ? 'Personal' : tab };
     if (tab === 'Superadmin') p.assignedTo = saUser || 'none';
     if ((tab === 'Team' || tab === 'Admin') && assignee !== 'all') p.assignedTo = assignee;
     if (client !== 'all') p.client = client;
@@ -91,23 +97,36 @@ export default function TasksManagement() {
   }, [tab, user._id, saUser, assignee, client, status, search]);
 
   const blocked = tab === 'Superadmin' && !saUser;
+  const taskQuery = useMemo(() => ({ ...scope, startDate: range.from, endDate: range.to }), [scope, range]);
+  const tasks = blocked ? [] : taskResult?.query === taskQuery ? taskResult.tasks : null;
 
-  const loadTasks = useCallback(() => {
-    if (blocked) return setTasks([]);
-    return api.get('/tasks', { params: { ...scope, startDate: range.from, endDate: range.to } }).then((r) => setTasks(r.data.data));
-  }, [scope, range, blocked]);
+  const loadTasks = useCallback(async () => {
+    const request = ++taskRequest.current;
+    if (blocked) return;
+    try {
+      const { data } = await api.get('/tasks', { params: taskQuery });
+      if (request === taskRequest.current) setTaskResult({ query: taskQuery, tasks: data.data });
+    } catch (e) {
+      if (request === taskRequest.current) {
+        setTaskResult({ query: taskQuery, tasks: [] });
+        toast.error(errorMessage(e));
+      }
+    }
+  }, [taskQuery, blocked]);
   const loadCalendar = useCallback(() => {
     if (blocked) return setCalendar({});
     const { status: _s, search: _q, ...calScope } = scope; // calendar shows the whole picture for the people/customer chosen
     return api.get('/tasks/calendar', { params: { ...calScope, month: calMonth } }).then((r) => setCalendar(r.data.data));
   }, [scope, calMonth, blocked]);
-  const reload = () => { loadTasks(); loadCalendar(); };
+  const reload = () => setRefresh((value) => value + 1);
 
-  useEffect(() => { loadTasks(); }, [loadTasks]);
-  useEffect(() => { loadCalendar(); }, [loadCalendar]);
-  useEffect(() => setSelected([]), [tasks]);
+  useEffect(() => { loadTasks(); }, [loadTasks, refresh]);
+  useEffect(() => { loadCalendar(); }, [loadCalendar, refresh]);
+  useEffect(() => setSelected([]), [taskResult, taskQuery]);
 
   const shown = useMemo(() => sortTasks(tasks || []), [tasks]);
+  const toggleService = (key) => setExpandedServices((current) => ({ ...current, [key]: !current[key] }));
+  const unfinishedIds = shown.filter((task) => !isDone(task.status)).map((task) => task._id);
   const rangeStats = useMemo(() => {
     let total = 0, done = 0;
     for (const [d, v] of Object.entries(calendar)) if (d >= range.from && d <= range.to) { total += v.total; done += v.completed; }
@@ -173,14 +192,27 @@ export default function TasksManagement() {
     }
   };
 
-  const bulkUpdate = async (updates) => {
+  const bulkUpdate = async (updates, taskIds = selected) => {
     try {
-      const { data } = await api.put('/tasks/bulk/update', { taskIds: selected, updates });
+      const { data } = await api.put('/tasks/bulk/update', { taskIds, updates });
       toast.success(data.message);
       setBulkDate('');
       reload();
+      return true;
     } catch (e) {
       toast.error(errorMessage(e));
+      reload();
+      return false;
+    }
+  };
+
+  const markAllDone = async () => {
+    if (markingAll || !unfinishedIds.length || text !== search) return;
+    setMarkingAll(true);
+    try {
+      if (await bulkUpdate({ status: 'Done' }, unfinishedIds)) setMarkAllOpen(false);
+    } finally {
+      setMarkingAll(false);
     }
   };
 
@@ -249,6 +281,11 @@ export default function TasksManagement() {
           )}
           <SearchSelect options={customers.map((c) => ({ value: c._id, label: c.businessName }))} value={client} onChange={setClient} allLabel="All Customers" placeholder="Search customer..." />
           {hasFilters && <Button variant="ghost" size="sm" icon={FilterX} onClick={clearFilters} className="!text-red-600">Clear</Button>}
+          {can('tasks', 'edit') && (
+            <Button variant="secondary" icon={CheckCheck} disabled={!unfinishedIds.length || text !== search} loading={markingAll} onClick={() => setMarkAllOpen(true)}>
+              Mark All Done
+            </Button>
+          )}
         </div>
 
         {/* Bulk bar */}
@@ -298,24 +335,28 @@ export default function TasksManagement() {
                   <div key={inBunch ? entry.key : entry.task._id} className="space-y-2">
                     {inBunch && (
                       <div className="rounded-xl bg-zinc-50 px-4 py-3 ring-1 ring-zinc-200">
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex items-center gap-2">
                           <Checkbox checked={allIn} indeterminate={!allIn && ids.some((id) => selected.includes(id))} onChange={() => setSelected((s) => (allIn ? s.filter((id) => !ids.includes(id)) : [...new Set([...s, ...ids])]))} />
+                          <button type="button" aria-expanded={Boolean(expandedServices[entry.key])} onClick={() => toggleService(entry.key)} className="flex flex-1 flex-wrap items-center gap-2 rounded text-left hover:text-zinc-700">
+                          <ChevronDown className={`h-4 w-4 shrink-0 text-zinc-500 transition-transform ${expandedServices[entry.key] ? '' : '-rotate-90'}`} />
                           <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-zinc-900 text-white"><Layers className="h-3.5 w-3.5" /></span>
                           <span className="font-semibold text-zinc-900">{entry.name}</span>
                           <span className="text-xs text-zinc-500">{entry.customer} · {list[0].assignedTo?.name} · {list.length} tasks</span>
+                          </button>
                         </div>
                         <Progress done={list.filter((t) => isDone(t.status)).length} total={list.length} className="mt-2" />
                       </div>
                     )}
                     <div className={`grid gap-2 sm:grid-cols-2 ${inBunch ? 'pl-3' : ''}`}>
-                      {list.map((t) => { n += 1; return (
-                        <div key={t._id} className={`rounded-xl border p-4 transition-colors ${selected.includes(t._id) ? 'border-zinc-400 bg-zinc-50' : 'border-zinc-200 bg-white'}`}>
+                      {list.map((t) => { n += 1; if (inBunch && !expandedServices[entry.key]) return null; return (
+                        <div key={t._id} className={`rounded-xl border p-4 transition-colors ${selected.includes(t._id) ? 'border-zinc-400 bg-zinc-50' : t.supportQuery ? 'border-violet-200 bg-violet-50/60' : 'border-zinc-200 bg-white'}`}>
                           <div className="flex items-start gap-3">
                             <Checkbox checked={selected.includes(t._id)} onChange={() => toggleRow(t._id)} className="mt-1" />
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-2">
                                 <span className="flex h-6 w-6 items-center justify-center rounded-full bg-zinc-100 text-[11px] font-semibold text-zinc-700">{n}</span>
                                 <span className="font-medium text-zinc-900">{t.title}</span>
+                                <SupportTaskBadge task={t} />
                                 {t.taskCategory === 'Meeting' && <span className="rounded border border-blue-300 bg-blue-100 px-1.5 text-[10px] font-bold uppercase tracking-wider text-blue-800">Meeting</span>}
                                 {t.isDailyTask && <span className="rounded border border-violet-200 bg-violet-50 px-1.5 text-[10px] font-bold uppercase tracking-wider text-violet-700">Daily</span>}
                                 {t.checklist?.length > 0 && <span className="text-[11px] text-zinc-400">☑ {t.checklist.filter((c) => c.isCompleted).length}/{t.checklist.length}</span>}
@@ -382,22 +423,24 @@ export default function TasksManagement() {
                     <tr key={entry.key} className="bg-zinc-50/80">
                       <td className="px-4 py-2.5"><Checkbox checked={allIn} indeterminate={!allIn && ids.some((id) => selected.includes(id))} onChange={() => setSelected((s) => (allIn ? s.filter((id) => !ids.includes(id)) : [...new Set([...s, ...ids])]))} /></td>
                       <td colSpan={6} className="px-2 py-2.5">
-                        <div className="flex flex-wrap items-center gap-3">
+                        <button type="button" aria-expanded={Boolean(expandedServices[entry.key])} onClick={() => toggleService(entry.key)} className="flex w-full flex-wrap items-center gap-3 rounded text-left hover:text-zinc-700">
+                          <ChevronDown className={`h-4 w-4 shrink-0 text-zinc-500 transition-transform ${expandedServices[entry.key] ? '' : '-rotate-90'}`} />
                           <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-zinc-900 text-white"><Layers className="h-3.5 w-3.5" /></span>
                           <span className="font-semibold text-zinc-900">{entry.name}</span>
                           <span className="text-xs text-zinc-500">{entry.customer} · {list[0].assignedTo?.name} · {list.length} tasks</span>
                           <Progress done={list.filter((t) => isDone(t.status)).length} total={list.length} className="ml-auto w-40" />
-                        </div>
+                        </button>
                       </td>
                     </tr>,
                   ] : [];
-                  return [...header, ...list.map((t) => { n += 1; const inBunch = entry.type === 'bunch'; return (
-                  <tr key={t._id} className={`transition-colors ${selected.includes(t._id) ? 'bg-zinc-50' : 'hover:bg-zinc-50/60'}`}>
+                  return [...header, ...list.map((t) => { n += 1; const inBunch = entry.type === 'bunch'; if (inBunch && !expandedServices[entry.key]) return null; return (
+                  <tr key={t._id} className={`transition-colors ${selected.includes(t._id) ? 'bg-zinc-50' : t.supportQuery ? 'bg-violet-50/60 hover:bg-violet-50' : 'hover:bg-zinc-50/60'}`}>
                     <td className="px-4 py-3"><Checkbox checked={selected.includes(t._id)} onChange={() => toggleRow(t._id)} /></td>
                     <td className="px-2 py-3"><span className="flex h-7 w-7 items-center justify-center rounded-full bg-zinc-100 text-xs font-semibold text-zinc-700">{n}</span></td>
                     <td className={`py-3 pr-3 ${inBunch ? 'pl-8' : 'pl-3'}`}>
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-medium text-zinc-900">{t.title}</span>
+                        <SupportTaskBadge task={t} />
                         {t.taskCategory === 'Meeting' && <span className="rounded border border-blue-300 bg-blue-100 px-1.5 text-[10px] font-bold uppercase tracking-wider text-blue-800">Meeting</span>}
                         {t.isDailyTask && <span className="rounded border border-violet-200 bg-violet-50 px-1.5 text-[10px] font-bold uppercase tracking-wider text-violet-700">Daily</span>}
                         {t.checklist?.length > 0 && <span className="text-[11px] text-zinc-400">☑ {t.checklist.filter((c) => c.isCompleted).length}/{t.checklist.length}</span>}
@@ -469,6 +512,16 @@ export default function TasksManagement() {
       <ViewTaskDialog taskId={viewId} onClose={() => setViewId(null)} onChanged={loadTasks} />
       <PendingReasonsModal task={reasonsTask} onClose={() => setReasonsTask(null)} />
       <BulkTaskDialog open={bulkOpen} onClose={() => setBulkOpen(false)} onDone={reload} members={members} customers={customers} />
+      <ConfirmDialog
+        open={markAllOpen}
+        onClose={() => { if (!markingAll) setMarkAllOpen(false); }}
+        onConfirm={markAllDone}
+        loading={markingAll}
+        danger={false}
+        confirmText="Mark All Done"
+        title="Mark all shown tasks as done?"
+        message={`This applies to ${unfinishedIds.length} unfinished tasks shown in ${TABS.find((item) => item.key === tab).label}. Tasks with incomplete checklists will be skipped.`}
+      />
       <ConfirmDialog
         open={!!deleting}
         onClose={() => setDeleting(null)}

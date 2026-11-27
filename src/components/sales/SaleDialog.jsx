@@ -16,7 +16,7 @@ import FirmSelect from '../FirmSelect';
  * service (e.g. "Create sale" from the customer page).
  */
 export default function SaleDialog({ open, onClose, onSaved, sale, preset }) {
-  const { user } = useAuth();
+  const { user, can } = useAuth();
   const editing = Boolean(sale?._id);
   const [customers, setCustomers] = useState([]);
   const [services, setServices] = useState([]); // customer's assigned services
@@ -25,11 +25,25 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset }) {
   const [members, setMembers] = useState([]);
   const [partners, setPartners] = useState([]);
   const [f, setF] = useState({});
+  const [additionalItems, setAdditionalItems] = useState([]);
   const [saving, setSaving] = useState(false);
+  const [customerFormOpen, setCustomerFormOpen] = useState(false);
+  const [addingCustomer, setAddingCustomer] = useState(false);
 
   useEffect(() => {
     if (!open) return;
-    api.get('/customers/options').then((r) => setCustomers(r.data.data));
+    setCustomerFormOpen(false);
+    setAdditionalItems([]);
+    const controller = new AbortController();
+    setCustomers([]);
+    api.get('/customers/options', { signal: controller.signal })
+      .then(({ data }) => {
+        const ids = new Set(data.data.map((customer) => customer._id));
+        setCustomers((list) => [...data.data, ...list.filter((customer) => !ids.has(customer._id))]);
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) toast.error(errorMessage(err));
+      });
     api.get('/services', { params: { active: true } }).then((r) => setAllServices(r.data.services || [])).catch(() => setAllServices([]));
     api.get('/users', { params: { active: true } }).then((r) => setMembers(r.data.users));
     api.get('/b2b').then((r) => setPartners(r.data.data.filter((p) => p.isActive || p._id === (sale?.b2bPartner?._id || sale?.b2bPartner)))).catch(() => setPartners([]));
@@ -46,6 +60,7 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset }) {
             b2bPartner: '', b2bPercent: '', referredBy: '', referralAmount: '', notes: '', receivedNow: '', receivedMode: 'Cash', receivedBank: '',
           }
     );
+    return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -62,6 +77,31 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset }) {
   }, [open, f.customer]);
 
   const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
+  const pickCustomer = (id) => {
+    setF((x) => ({ ...x, customer: id === 'all' ? '' : id, customerService: '', gstNumber: '' }));
+    setAdditionalItems((items) => items.map((item) => ({ ...item, customerService: '' })));
+  };
+  const addCustomer = async (e) => {
+    e.preventDefault();
+    if (addingCustomer) return;
+    const fields = new FormData(e.currentTarget);
+    const businessName = fields.get('businessName').trim();
+    if (!businessName) return toast.error('Enter the customer or business name');
+
+    setAddingCustomer(true);
+    try {
+      const phone = fields.get('phone');
+      const { data: { customer } } = await api.post('/customers', { businessName, quickAdd: true, phone });
+      setCustomers((list) => list.some((c) => c._id === customer._id) ? list : [...list, customer]);
+      pickCustomer(customer._id);
+      setCustomerFormOpen(false);
+      toast.success('Customer added');
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setAddingCustomer(false);
+    }
+  };
   const pickAssignedService = (id) => {
     const s = services.find((x) => x._id === id);
     setF((x) => ({
@@ -89,15 +129,33 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset }) {
   };
   const pickPartner = (id) => setF((x) => ({ ...x, b2bPartner: id, b2bPercent: partners.find((p) => p._id === id)?.percentage ?? '' }));
 
-  const total = (Number(f.professionalFee) || 0) + (Number(f.govtFee) || 0);
+  const feeTotal = (item) => (Math.round((Number(item.professionalFee) || 0) * 100) + Math.round((Number(item.govtFee) || 0) * 100)) / 100;
+  const total = Math.round([f, ...additionalItems].reduce((sum, item) => sum + feeTotal(item), 0) * 100) / 100;
+  const updateItem = (key, changes) => setAdditionalItems((items) => items.map((item) => item.key === key ? { ...item, ...changes } : item));
+  const pickItemService = (item, value) => {
+    const assigned = services.find((service) => `cs:${service._id}` === value);
+    const master = allServices.find((service) => `s:${service._id}` === value);
+    const service = assigned?.service || master;
+    updateItem(item.key, {
+      customerService: assigned?._id || '',
+      service: service?._id || '',
+      ...(service && { title: [service.name, assigned?.periodLabel].filter(Boolean).join(' · '), professionalFee: service.price || item.professionalFee }),
+    });
+  };
   const commission = f.b2bPartner ? ((Number(f.professionalFee) || 0) * (Number(f.b2bPercent) || 0)) / 100 : 0;
 
   const submit = async (e) => {
     e.preventDefault();
+    if (customerFormOpen) return;
     setSaving(true);
     try {
       const payload = { ...f, professionalFee: Number(f.professionalFee) || 0, govtFee: Number(f.govtFee) || 0, referralAmount: f.referredBy?.trim() ? Number(f.referralAmount) || 0 : 0 };
-      const { data } = editing ? await api.put(`/sales/${sale._id}`, payload) : await api.post('/sales', payload);
+      if (!editing && additionalItems.length) {
+        payload.additionalItems = additionalItems.map(({ title, service, customerService, professionalFee, govtFee }) =>
+          ({ title, service, customerService, professionalFee, govtFee }));
+      }
+      const createPath = additionalItems.length ? '/sales/batch' : '/sales';
+      const { data } = editing ? await api.put(`/sales/${sale._id}`, payload) : await api.post(createPath, payload);
       toast.success(data.message);
       onSaved?.(data.data);
       onClose();
@@ -109,22 +167,38 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset }) {
   };
 
   return (
-    <Modal open={open} onClose={onClose} size="lg" title={editing ? `Edit Sale ${sale.saleNo}` : 'New Sale'} footer={
+    <Modal open={open} onClose={addingCustomer ? () => {} : onClose} size="lg" scroll title={editing ? `Edit Sale ${sale.saleNo}` : 'New Sale'} footer={
       <>
-        <Button variant="secondary" onClick={onClose}>Cancel</Button>
-        <Button type="submit" form="sale-form" loading={saving}>{editing ? 'Save Changes' : 'Create Sale'}</Button>
+        <Button variant="secondary" onClick={onClose} disabled={addingCustomer}>Cancel</Button>
+        <Button type="submit" form="sale-form" loading={saving} disabled={customerFormOpen}>{editing ? 'Save Changes' : 'Create Sale'}</Button>
       </>
     }>
       <form id="sale-form" onSubmit={submit} className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Customer" required>
-            {preset?.customer || editing ? (
-              <Input disabled value={customers.find((c) => c._id === f.customer)?.businessName || sale?.customer?.businessName || ''} />
-            ) : (
+          {customerFormOpen ? (
+              <div className="space-y-3 rounded-lg border border-zinc-200 p-3">
+                <Field label="Customer / business name" required>
+                  <Input form="sale-quick-customer" name="businessName" required autoFocus disabled={addingCustomer} />
+                </Field>
+                <Field label="Mobile number" required>
+                  <Input form="sale-quick-customer" name="phone" type="tel" inputMode="numeric" pattern="[0-9]{10}" maxLength={10} required disabled={addingCustomer} />
+                </Field>
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" type="submit" form="sale-quick-customer" loading={addingCustomer}>Add Customer</Button>
+                  <Button size="sm" type="button" variant="secondary" onClick={() => setCustomerFormOpen(false)} disabled={addingCustomer}>Cancel</Button>
+                </div>
+              </div>
+          ) : (
+            <Field label="Customer" required>
+              {preset?.customer || editing ? (
+                <Input disabled value={customers.find((c) => c._id === f.customer)?.businessName || sale?.customer?.businessName || ''} />
+              ) : (
               <SearchSelect width="w-full" options={customers.map((c) => ({ value: c._id, label: c.businessName }))} value={f.customer || 'all'}
-                onChange={(v) => setF((x) => ({ ...x, customer: v === 'all' ? '' : v, customerService: '', gstNumber: '' }))} allLabel="Select customer…" placeholder="Search customer..." />
-            )}
-          </Field>
+                onChange={pickCustomer} allLabel="Select customer…" placeholder="Search customer..."
+                addLabel="Add Customer" onAdd={can('customers', 'create') ? () => setCustomerFormOpen(true) : undefined} />
+              )}
+            </Field>
+          )}
           <Field label="Service / Work" hint="Pick an assigned service, a company service, or choose 'Other work'">
             <Select
               value={f.customerService ? `cs:${f.customerService}` : f.service ? `s:${f.service}` : ''}
@@ -171,8 +245,42 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset }) {
         <div className="grid gap-4 sm:grid-cols-3">
           <Field label="Professional fee (₹)"><Input type="number" min="0" step="any" value={f.professionalFee ?? ''} onChange={(e) => set('professionalFee', e.target.value)} placeholder="0" /></Field>
           <Field label="Government fee (₹)" hint="Paid to govt — not your income"><Input type="number" min="0" step="any" value={f.govtFee ?? ''} onChange={(e) => set('govtFee', e.target.value)} placeholder="0" /></Field>
-          <Field label="Total"><div className="flex h-9 items-center rounded-lg border border-zinc-200 bg-zinc-50 px-3 text-sm font-semibold">{formatMoney(total)}</div></Field>
+          <Field label="Total"><div className="flex h-9 items-center rounded-lg border border-zinc-200 bg-zinc-50 px-3 text-sm font-semibold">{formatMoney(feeTotal(f))}</div></Field>
         </div>
+
+        {!editing && (
+          <div className="space-y-3">
+            {additionalItems.map((item, index) => (
+              <div key={item.key} className="space-y-3 rounded-xl border border-zinc-200 p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-medium">Service {index + 2}</h3>
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setAdditionalItems((items) => items.filter(({ key }) => key !== item.key))}>Remove</Button>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="Service / Work">
+                    <Select value={item.customerService ? `cs:${item.customerService}` : item.service ? `s:${item.service}` : ''} onChange={(e) => pickItemService(item, e.target.value)}>
+                      <option value="">Other work / Custom</option>
+                      {services.map((service) => <option key={service._id} value={`cs:${service._id}`}>{[service.service?.name, service.periodLabel, service.firmName].filter(Boolean).join(' · ')}</option>)}
+                      {allServices.map((service) => <option key={service._id} value={`s:${service._id}`}>{service.name}</option>)}
+                    </Select>
+                  </Field>
+                  <Field label="Work / description" required>
+                    <Input required value={item.title} onChange={(e) => updateItem(item.key, { title: e.target.value })} />
+                  </Field>
+                  <Field label="Professional fee (₹)"><Input type="number" min="0" step="any" value={item.professionalFee} onChange={(e) => updateItem(item.key, { professionalFee: e.target.value })} /></Field>
+                  <Field label="Government fee (₹)"><Input type="number" min="0" step="any" value={item.govtFee} onChange={(e) => updateItem(item.key, { govtFee: e.target.value })} /></Field>
+                </div>
+              </div>
+            ))}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Button type="button" size="sm" variant="secondary" disabled={!f.customer || additionalItems.length >= 99}
+                onClick={() => setAdditionalItems((items) => [...items, { key: crypto.randomUUID(), title: '', service: '', customerService: '', professionalFee: '', govtFee: '' }])}>
+                + Add service to invoice
+              </Button>
+              {additionalItems.length > 0 && <p className="text-sm font-semibold">Invoice total {formatMoney(total)}</p>}
+            </div>
+          </div>
+        )}
 
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Sale date" required><Input type="date" required value={f.saleDate || ''} onChange={(e) => set('saleDate', e.target.value)} /></Field>
@@ -212,6 +320,7 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset }) {
         )}
         <Field label="Notes"><Textarea rows={2} value={f.notes || ''} onChange={(e) => set('notes', e.target.value)} /></Field>
       </form>
+      {customerFormOpen && <form id="sale-quick-customer" onSubmit={addCustomer} />}
     </Modal>
   );
 }

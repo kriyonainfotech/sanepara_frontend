@@ -298,17 +298,60 @@ function PaymentsTab({ month, refreshKey, onOpen }) {
   );
 }
 
-function OutstandingTab({ refreshKey }) {
+const OUTSTANDING_CHANNELS = [
+  { key: 'b2b', label: 'B2B Pending' },
+  { key: 'b2c', label: 'B2C Pending' },
+];
+
+function OutstandingName({ row, byPartner }) {
+  const details = byPartner
+    ? [row.partner?.firmName, row.partner?.phone]
+    : [row.customer.contactPerson, row.customer.phone];
+  return (
+    <>
+      {byPartner ? (
+        <div className="truncate font-medium">{row.partner?.name || 'Unknown partner'}</div>
+      ) : (
+        <Link to={`/customers/${row.customer._id}`} className="block truncate font-medium hover:underline">{row.customer.businessName}</Link>
+      )}
+      <div className="text-xs text-zinc-500">{details.filter(Boolean).join(' · ')}</div>
+    </>
+  );
+}
+
+function OutstandingTab({ refreshKey, onCollect }) {
+  const [channel, setChannel] = useState(OUTSTANDING_CHANNELS[0].key);
+  return (
+    <>
+      <Tabs className="mb-4" items={OUTSTANDING_CHANNELS} value={channel} onChange={setChannel} />
+      <OutstandingList key={`${channel}-${refreshKey}`} channel={channel} onCollect={channel === 'b2c' ? onCollect : undefined} />
+    </>
+  );
+}
+
+function OutstandingList({ channel, onCollect }) {
   const [data, setData] = useState(null);
-  useEffect(() => { setData(null); api.get('/sales/outstanding').then((r) => setData(r.data)); }, [refreshKey]);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    api.get('/sales/outstanding', { params: { channel }, signal: controller.signal })
+      .then(({ data }) => {
+        if (controller.signal.aborted) return;
+        if (data.channel === channel) setData(data);
+        else setFailed('Restart the Sales API to load separate B2B and B2C pending collections.');
+      })
+      .catch(() => { if (!controller.signal.aborted) setFailed('Could not load pending collections.'); });
+    return () => controller.abort();
+  }, [channel]);
+  const byPartner = channel === 'b2b';
   const today = localToday();
   const age = (d) => Math.round((new Date(today) - new Date(d)) / 86400000);
   return (
     <>
-      {data && <div className="mb-4 text-sm text-zinc-600">Total outstanding across all customers: <b className="text-rose-600">{formatMoney(data.total)}</b></div>}
+      {data && <div className="mb-4 text-sm text-zinc-600">Total {channel.toUpperCase()} pending <b className="text-rose-600">{formatMoney(data.total)}</b></div>}
       <Card className="overflow-hidden">
-        {!data ? <Spinner /> : data.data.length === 0 ? (
-          <EmptyState icon={Wallet} title="Nothing outstanding" message="Every customer has paid in full." />
+        {failed ? <p role="alert" className="p-4 text-sm text-rose-600">{failed}</p> : !data ? <Spinner /> : data.data.length === 0 ? (
+          <EmptyState icon={Wallet} title="Nothing outstanding" message={`There are no pending ${channel.toUpperCase()} collections.`} />
         ) : (
           <>
           <div className="grid gap-3 p-4 sm:grid-cols-2 lg:hidden">
@@ -316,8 +359,7 @@ function OutstandingTab({ refreshKey }) {
               <div key={r._id} className="rounded-xl border border-zinc-200 p-4">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <Link to={`/customers/${r.customer._id}`} className="block truncate font-medium hover:underline">{r.customer.businessName}</Link>
-                    <div className="text-xs text-zinc-500">{[r.customer.contactPerson, r.customer.phone].filter(Boolean).join(' · ')}</div>
+                    <OutstandingName row={r} byPartner={byPartner} />
                   </div>
                   <div className="text-right font-semibold tabular-nums text-rose-600">{formatMoney(r.balance)}</div>
                 </div>
@@ -326,24 +368,27 @@ function OutstandingTab({ refreshKey }) {
                   <div className="rounded-lg bg-zinc-50 py-2"><dt className="text-[10px] font-semibold uppercase text-zinc-400">Billed</dt><dd className="text-sm tabular-nums">{formatMoney(r.total)}</dd></div>
                   <div className="rounded-lg bg-zinc-50 py-2"><dt className="text-[10px] font-semibold uppercase text-zinc-400">Received</dt><dd className="text-sm tabular-nums text-emerald-700">{formatMoney(r.received)}</dd></div>
                 </dl>
+                {onCollect && <Button className="mt-3 w-full" size="sm" icon={IndianRupee} onClick={() => onCollect(r.customer)}>Collect</Button>}
                 <div className="mt-2 text-xs text-zinc-500">Oldest {shortDay(r.oldest)} · <span className={age(r.oldest) > 30 ? 'font-semibold text-rose-600' : ''}>{age(r.oldest)} days</span></div>
               </div>
             ))}
           </div>
           <div className="hidden overflow-x-auto lg:block"><table className="w-full min-w-[640px] text-sm">
             <thead><tr className="border-b border-zinc-100 bg-zinc-50/70 text-left text-xs text-zinc-500">
-              <th className="px-4 py-2.5 font-medium">Customer</th><th className="px-3 py-2.5 text-center font-medium">Open sales</th><th className="px-3 py-2.5 text-right font-medium">Billed</th>
+              <th className="px-4 py-2.5 font-medium">{byPartner ? 'Partner' : 'Customer'}</th><th className="px-3 py-2.5 text-center font-medium">Open sales</th><th className="px-3 py-2.5 text-right font-medium">Billed</th>
               <th className="px-3 py-2.5 text-right font-medium">Received</th><th className="px-3 py-2.5 text-right font-medium">Outstanding</th><th className="px-4 py-2.5 font-medium">Oldest</th>
+              {onCollect && <th scope="col" className="px-4 py-2.5 text-right font-medium">Action</th>}
             </tr></thead>
             <tbody className="divide-y divide-zinc-100">
               {data.data.map((r) => (
                 <tr key={r._id} className="hover:bg-zinc-50">
-                  <td className="px-4 py-3"><Link to={`/customers/${r.customer._id}`} className="font-medium hover:underline">{r.customer.businessName}</Link><div className="text-xs text-zinc-500">{[r.customer.contactPerson, r.customer.phone].filter(Boolean).join(' · ')}</div></td>
+                  <td className="px-4 py-3"><OutstandingName row={r} byPartner={byPartner} /></td>
                   <td className="px-3 py-3 text-center tabular-nums">{r.sales}</td>
                   <td className="px-3 py-3 text-right tabular-nums">{formatMoney(r.total)}</td>
                   <td className="px-3 py-3 text-right tabular-nums text-emerald-700">{formatMoney(r.received)}</td>
                   <td className="px-3 py-3 text-right font-semibold tabular-nums text-rose-600">{formatMoney(r.balance)}</td>
                   <td className="px-4 py-3 text-xs text-zinc-500">{shortDay(r.oldest)} · <span className={age(r.oldest) > 30 ? 'font-semibold text-rose-600' : ''}>{age(r.oldest)} days</span></td>
+                  {onCollect && <td className="px-4 py-3 text-right"><Button size="sm" icon={IndianRupee} onClick={() => onCollect(r.customer)}>Collect</Button></td>}
                 </tr>
               ))}
             </tbody>
@@ -363,6 +408,7 @@ export default function Sales() {
   const [openId, setOpenId] = useState(null);
   const [collecting, setCollecting] = useState(null);
   const [recordOpen, setRecordOpen] = useState(false);
+  const [outstandingCustomer, setOutstandingCustomer] = useState(null);
   const [importOpen, setImportOpen] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const refresh = useCallback(() => setRefreshKey((k) => k + 1), []);
@@ -404,12 +450,17 @@ export default function Sales() {
       <Tabs className="mb-5" value={tab} onChange={setTab} items={[{ key: 'sales', label: 'Sales' }, { key: 'payments', label: 'Payments Received' }, { key: 'outstanding', label: 'Outstanding' }]} />
       {tab === 'sales' && <SalesTab month={month} refreshKey={refreshKey} onOpen={setOpenId} onCollect={setCollecting} canCollect={canCollect} />}
       {tab === 'payments' && <PaymentsTab month={month} refreshKey={refreshKey} onOpen={setOpenId} />}
-      {tab === 'outstanding' && <OutstandingTab refreshKey={refreshKey} />}
+      {tab === 'outstanding' && <OutstandingTab refreshKey={refreshKey} onCollect={canCollect ? setOutstandingCustomer : undefined} />}
 
       <SaleDialog open={newOpen} onClose={() => setNewOpen(false)} onSaved={refresh} />
       <SaleDetail saleId={openId} onClose={() => setOpenId(null)} onChanged={refresh} />
       <CollectDialog sale={collecting} onClose={() => setCollecting(null)} onDone={refresh} />
-      <RecordPaymentModal open={recordOpen} onClose={() => setRecordOpen(false)} onDone={refresh} />
+      <RecordPaymentModal
+        open={recordOpen || Boolean(outstandingCustomer)}
+        onClose={() => { setRecordOpen(false); setOutstandingCustomer(null); }}
+        onDone={refresh}
+        outstandingCustomer={outstandingCustomer}
+      />
       <ImportCollectionModal open={importOpen} onClose={() => setImportOpen(false)} onImported={refresh} />
     </div>
   );

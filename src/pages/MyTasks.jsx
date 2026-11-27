@@ -4,6 +4,7 @@ import { Building2, Check, Circle, Eye, Layers, Phone, User, Mail, MapPin, Recei
 import { api, errorMessage } from '../lib/api';
 import { localToday, longDay, shortDay } from '../lib/format';
 import { DONE_COLOR, FUTURE_PENDING_COLOR, OVERDUE_COLOR, TODAY_COLOR, formatTime, groupByBunch, hexToRgba, isDailyTask, isDone, isOtherTask, paletteStyle, sortTasks, statusColor } from '../lib/taskConfig';
+import SupportTaskBadge from '../components/tasks/SupportTaskBadge';
 import Progress from '../components/ui/Progress';
 import Modal from '../components/ui/Modal';
 import Button from '../components/ui/Button';
@@ -173,6 +174,7 @@ export default function MyTasks() {
                                 <div className="flex flex-wrap items-center gap-2">
                                   <span className="font-mono text-xs text-zinc-400">#{n}</span>
                                   <span className={`font-semibold ${done ? 'text-zinc-500' : 'text-zinc-900'}`}>{t.title}</span>
+                                  <SupportTaskBadge task={t} />
                                   {t.taskCategory === 'Meeting' && <span className="rounded border border-blue-300 bg-blue-100 px-1.5 text-[10px] font-bold uppercase text-blue-800">Meeting</span>}
                                 </div>
                                 <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-zinc-500">
@@ -253,6 +255,7 @@ export default function MyTasks() {
                       <td className={`py-3.5 pr-5 ${inBunch ? 'pl-10' : 'pl-5'}`}>
                         <div className="flex flex-wrap items-center gap-2">
                           <span className={`font-semibold ${done ? 'text-zinc-500' : 'text-zinc-900'}`}>{t.title}</span>
+                          <SupportTaskBadge task={t} />
                           {t.taskCategory === 'Meeting' && <span className="rounded border border-blue-300 bg-blue-100 px-1.5 text-[10px] font-bold uppercase text-blue-800">Meeting</span>}
                           {t.taskTime && <span className="text-xs text-zinc-500">{formatTime(t.taskTime)}</span>}
                           {t.checklist?.length > 0 && <span className="text-[11px] text-zinc-400">☑ {t.checklist.filter((c) => c.isCompleted).length}/{t.checklist.length}</span>}

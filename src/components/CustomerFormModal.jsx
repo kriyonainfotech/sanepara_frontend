@@ -66,6 +66,7 @@ export default function CustomerFormModal({ open, onClose, customer, onSaved }) 
   const submit = async (e) => {
     e.preventDefault();
     const gsts = form.gsts.filter((g) => g.gstNumber || g.firmName.trim() || g.ownerName.trim() || g.address.trim());
+    if (!customer && !form.contactPerson.trim()) return toast.error('Enter the contact person name');
     if (!/^\d{10}$/.test(form.phone)) return toast.error('Mobile number must be exactly 10 digits');
     const bad = gsts.find((g) => !GST_RE.test(g.gstNumber));
     if (bad) return toast.error(`GST number "${bad.gstNumber || bad.firmName}" looks wrong (15 characters, e.g. 24ABCDE1234F1Z5)`);
@@ -107,11 +108,8 @@ export default function CustomerFormModal({ open, onClose, customer, onSaved }) 
       }
     >
       <form id="customer-form" onSubmit={submit} className="grid gap-4 sm:grid-cols-2">
-        <Field label="Business name" required className="sm:col-span-2">
-          <Input required autoFocus value={form.businessName} onChange={set('businessName')} placeholder="e.g. Shree Ganesh Traders" />
-        </Field>
-        <Field label="Contact person">
-          <Input value={form.contactPerson} onChange={set('contactPerson')} />
+        <Field label="Contact person" required={!customer}>
+          <Input required={!customer} autoFocus={!customer} value={form.contactPerson} onChange={set('contactPerson')} />
         </Field>
         <Field label="Mobile number" required>
           <Input
@@ -125,6 +123,9 @@ export default function CustomerFormModal({ open, onClose, customer, onSaved }) 
             onChange={(e) => setForm({ ...form, phone: e.target.value.replace(/\D/g, '').slice(0, 10) })}
             placeholder="10 digit WhatsApp number"
           />
+        </Field>
+        <Field label={customer ? 'Business name' : 'Business name (optional)'} required={Boolean(customer)} className={customer ? 'order-first sm:col-span-2' : 'sm:col-span-2'}>
+          <Input required={Boolean(customer)} autoFocus={Boolean(customer)} value={form.businessName} onChange={set('businessName')} placeholder="e.g. Shree Ganesh Traders" />
         </Field>
         <Field label="Email">
           <Input type="email" value={form.email} onChange={set('email')} />

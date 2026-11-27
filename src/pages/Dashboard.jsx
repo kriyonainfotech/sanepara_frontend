@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowUpRight, CalendarCheck, CalendarClock, FileCheck2, Layers, UserCog, Users } from 'lucide-react';
+import { ArrowUpRight, CalendarCheck, CalendarClock, FileCheck2, IndianRupee, Layers, UserCog, Users, Wallet } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
-import { formatDate, localToday } from '../lib/format';
+import { formatDate, formatMoney, localToday } from '../lib/format';
 import Card from '../components/ui/Card';
 import Spinner from '../components/ui/Spinner';
 import Avatar from '../components/ui/Avatar';
@@ -82,38 +82,31 @@ function GstFilingOverview() {
           GST Tracker <ArrowUpRight className="h-3.5 w-3.5" />
         </Link>
       </div>
-      <div className="grid grid-cols-2 divide-y sm:grid-cols-4 sm:divide-y-0 sm:divide-x divide-zinc-100 bg-zinc-50/50 p-4">
-        <div className="px-3 py-1">
-          <div className="text-xs text-zinc-500">Total Customers</div>
-          <div className="text-lg font-semibold text-zinc-900">{stats.total}</div>
-        </div>
-        <div className="px-3 py-1">
-          <div className="text-xs text-zinc-500">GSTR-1 Done</div>
-          <div className="text-lg font-semibold text-emerald-600">
-            {stats.gstr1Filed} <span className="text-xs font-normal text-zinc-400">/ {stats.returns}</span>
+      <div className="grid gap-3 p-4 sm:grid-cols-3">
+        {[
+          { label: 'Overall filing status', completed: stats.done, total: stats.total, completedLabel: 'complete' },
+          { label: 'GSTR-1', completed: stats.gstr1Filed, total: stats.returns, completedLabel: 'filed' },
+          { label: 'GSTR-3B', completed: stats.gstr3bFiled, total: stats.returns, completedLabel: 'filed' },
+        ].map(({ label, completed, total, completedLabel }) => (
+          <div key={label} className="rounded-lg border border-zinc-100 bg-zinc-50/60 p-3">
+            <h3 className="mb-2 text-sm font-medium text-zinc-900">{label}</h3>
+            {total > 0 ? (
+              <>
+                <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-sm tabular-nums">
+                  <span className="font-medium text-emerald-700">{completed} of {total} {completedLabel}</span>
+                  <span className="text-amber-800">{total - completed} pending</span>
+                </div>
+                <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-zinc-200" aria-hidden="true">
+                  <div className="h-full rounded-full bg-emerald-500" style={{ width: `${completed / total * 100}%` }} />
+                </div>
+              </>
+            ) : <p className="text-sm text-zinc-500">No applicable returns</p>}
           </div>
-        </div>
-        <div className="px-3 py-1">
-          <div className="text-xs text-zinc-500">GSTR-3B Done</div>
-          <div className="text-lg font-semibold text-emerald-600">
-            {stats.gstr3bFiled} <span className="text-xs font-normal text-zinc-400">/ {stats.returns}</span>
-          </div>
-        </div>
-        <div className="px-3 py-1">
-          <div className="text-xs text-zinc-500">All Done</div>
-          <div className="text-lg font-semibold text-zinc-900">
-            {stats.done} <span className="text-xs font-normal text-zinc-400">/ {stats.total}</span>
-          </div>
-        </div>
+        ))}
       </div>
     </Card>
   );
 }
-
-const greeting = () => {
-  const h = new Date().getHours();
-  return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
-};
 
 export default function Dashboard() {
   const { user, can } = useAuth();
@@ -128,12 +121,18 @@ export default function Dashboard() {
     <div>
       <div className="mb-6 sm:mb-8">
         <p className="text-sm text-zinc-500">{new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}</p>
-        <h1 className="mt-1 text-2xl font-semibold tracking-tight">
-          {greeting()}, {user.name.split(' ')[0]}
-        </h1>
       </div>
 
       {user.role !== 'superadmin' && <div className="mb-6"><ClockCard /></div>}
+
+      {user.role === 'superadmin' && data?.sales && data?.collections && (
+        <div className="mb-6 grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+          <Stat label="Today Sales" value={formatMoney(data.sales.today)} icon={IndianRupee} />
+          <Stat label="Today Collection" value={formatMoney(data.collections.today)} icon={Wallet} />
+          <Stat label="Last 7 Days Sales" value={formatMoney(data.sales.last7Days)} icon={IndianRupee} />
+          <Stat label="Last 7 Days Collection" value={formatMoney(data.collections.last7Days)} icon={Wallet} />
+        </div>
+      )}
 
       {can('compliance') && <ComplianceAlerts />}
 

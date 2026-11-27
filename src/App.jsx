@@ -11,6 +11,8 @@ import Team from './pages/Team';
 import Permissions from './pages/Permissions';
 import ScheduleManagement from './pages/ScheduleManagement';
 import TasksManagement from './pages/TasksManagement';
+import SupportQueries from './pages/SupportQueries';
+import SupportForm from './pages/SupportForm';
 import MyTasks from './pages/MyTasks';
 import DailyTasks from './pages/DailyTasks';
 import ChecklistTemplates from './pages/ChecklistTemplates';
@@ -52,6 +54,7 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={user ? <Navigate to="/" replace /> : <Login />} />
+      <Route path="/support" element={<SupportForm />} />
       <Route element={<Protected><Layout /></Protected>}>
         <Route index element={<Dashboard />} />
         <Route path="customers" element={<Protected item={navItem('/customers')}><Customers /></Protected>} />
@@ -59,6 +62,7 @@ export default function App() {
         <Route path="services" element={<Protected item={navItem('/services')}><Services /></Protected>} />
         <Route path="schedule" element={<Protected item={navItem('/schedule')}><ScheduleManagement /></Protected>} />
         <Route path="tasks" element={<Protected item={navItem('/tasks')}><TasksManagement /></Protected>} />
+        <Route path="support-queries" element={<Protected item={navItem('/support-queries')}><SupportQueries /></Protected>} />
         <Route path="my-tasks" element={<MyTasks />} />
         <Route path="daily-tasks" element={<Protected item={navItem('/daily-tasks')}><DailyTasks /></Protected>} />
         <Route path="checklist-templates" element={<Protected item={navItem('/checklist-templates')}><ChecklistTemplates /></Protected>} />

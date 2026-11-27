@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { CheckCircle2, ChevronLeft, ChevronRight, ClipboardList, FileCheck2, FileClock, Search, Users } from 'lucide-react';
+import { CheckCircle2, ChevronLeft, ChevronRight, ClipboardList, FileCheck2, FileClock, MessageCircle, Phone, Search, Users } from 'lucide-react';
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { localToday, shiftMonth, shortDay } from '../lib/format';
@@ -23,10 +23,36 @@ const isMonth = (m) => /^\d{4}-(0[1-9]|1[0-2])$/.test(m || '');
 const lastMonth = () => shiftMonth(localToday(), -1).slice(0, 7);
 const moveMonth = (m, n) => shiftMonth(`${m}-01`, n).slice(0, 7);
 
-// Status of one return (GSTR-1 / GSTR-3B) of a customer, with 1-click Done controls.
+const RETURN_LABEL = { gstr1: 'GSTR-1', gstr3b: 'GSTR-3B' };
+
+function CustomerWhatsApp({ customer }) {
+  let number = (customer.phone || '').replace(/\D/g, '');
+  if (number.length === 11 && number.startsWith('0')) number = number.slice(1);
+  if (number.length === 10) number = `91${number}`;
+  if (!/^[1-9]\d{10,14}$/.test(number)) return null;
+  const label = `Open WhatsApp chat with ${customer.businessName}`;
+  return (
+    <a href={`https://wa.me/${number}`} target="_blank" rel="noopener noreferrer" title={label} aria-label={label}
+      className="relative inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-emerald-50 text-emerald-700 hover:bg-emerald-100">
+      <MessageCircle className="h-[19px] w-[19px]" aria-hidden="true" />
+      <Phone className="absolute h-2.5 w-2.5" aria-hidden="true" />
+    </a>
+  );
+}
+
+// Status and acknowledgement for one return.
 function ReturnCell({ row, kind, today, canManage, onMarkReturn, onOpenDateModal, isBusy }) {
   const r = row[kind];
   if (!r || r.status === 'na') return <span className="text-xs text-zinc-400">Not applicable</span>;
+  const openArn = () => onOpenDateModal({
+    filingId: row.filingId,
+    customerName: row.customer.businessName,
+    gstNumber: row.gstNumber,
+    period: row.period,
+    kind,
+    date: r.filedOn || today,
+    arn: r.arn || '',
+  });
 
   if (r.status === 'filed') {
     const late = r.filedOn && r.dueOn && r.filedOn > r.dueOn;
@@ -35,6 +61,7 @@ function ReturnCell({ row, kind, today, canManage, onMarkReturn, onOpenDateModal
         <Badge tone="green" className="inline-flex items-center gap-1 font-semibold">
           <CheckCircle2 className="h-3 w-3" /> Done
         </Badge>
+        {r.arn && <div className="text-xs text-zinc-700">ARN <span className="font-mono">{r.arn}</span></div>}
         {r.filedOn && (
           <div className={`text-[11px] ${late ? 'font-medium text-amber-600' : 'text-zinc-500'}`}>
             on {shortDay(r.filedOn)}{late && ' (late)'}
@@ -45,18 +72,10 @@ function ReturnCell({ row, kind, today, canManage, onMarkReturn, onOpenDateModal
             <button
               type="button"
               disabled={isBusy}
-              onClick={() =>
-                onOpenDateModal({
-                  filingId: row.filingId,
-                  customerName: row.customer.businessName,
-                  period: row.period,
-                  kind,
-                  date: r.filedOn || today,
-                })
-              }
+              onClick={openArn}
               className="cursor-pointer underline hover:text-zinc-800 disabled:opacity-50"
             >
-              Change date
+              {r.arn ? 'Edit ARN / date' : 'Add ARN'}
             </button>
             <span>·</span>
             <button
@@ -85,12 +104,12 @@ function ReturnCell({ row, kind, today, canManage, onMarkReturn, onOpenDateModal
             size="xs"
             variant="secondary"
             disabled={isBusy}
-            onClick={() => onMarkReturn(row.filingId, row.period, kind, 'filed', today)}
+            onClick={openArn}
             className="!px-2 !py-0.5 !text-[11px] font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 inline-flex items-center gap-1 shadow-xs"
-            title="Mark as Done with 1 click"
+            title={`Enter ${RETURN_LABEL[kind]} ARN`}
           >
             <CheckCircle2 className="h-3 w-3 text-emerald-600" />
-            <span>Mark Done</span>
+            <span>Add ARN</span>
           </Button>
         )}
       </div>
@@ -148,18 +167,21 @@ export default function GstReturns() {
     load();
   }, [load]);
 
-  const handleMarkReturn = async (filingId, period, kind, returnStatus, filedOn) => {
+  const handleMarkReturn = async (filingId, period, kind, returnStatus, filedOn, arn) => {
     const key = `${filingId}:${kind}`;
     setBusyKey(key);
     try {
-      const res = await api.post(`/gst-filing/${filingId}/mark-return`, {
+      const endpoint = returnStatus === 'filed' ? 'return-arn' : 'mark-return';
+      await api.post(`/gst-filing/${filingId}/${endpoint}`, {
         period,
         kind,
         status: returnStatus,
         filedOn,
+        arn,
       });
-      toast.success(returnStatus === 'filed' ? `${kind.toUpperCase()} marked as Done` : `${kind.toUpperCase()} set to Pending`);
+      toast.success(returnStatus === 'filed' ? `${RETURN_LABEL[kind]} ARN saved` : `${RETURN_LABEL[kind]} set to Pending`);
       load();
+      return true;
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -174,7 +196,7 @@ export default function GstReturns() {
     <div>
       <PageHeader
         title="GST Return Tracker"
-        description="Every customer’s GSTR-1 and GSTR-3B for the month. Mark returns as Done with 1 click or track task completion."
+        description="Track GSTR-1 and GSTR-3B and record a separate ARN for each return."
       />
 
       <div className="mb-4 flex flex-wrap items-center gap-1.5">
@@ -304,6 +326,7 @@ export default function GstReturns() {
                       <WorkCell row={r} />
                     </div>
                   )}
+                  <div className="mt-3 flex justify-end empty:hidden"><CustomerWhatsApp customer={r.customer} /></div>
                 </div>
               ))}
             </div>
@@ -319,6 +342,7 @@ export default function GstReturns() {
                     <th className="px-3 py-2.5 font-medium">GSTR-3B</th>
                     <th className="px-3 py-2.5 font-medium">All steps</th>
                     <th className="px-5 py-2.5 font-medium">Members</th>
+                    <th scope="col" className="px-5 py-2.5 text-right font-medium">WhatsApp</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-100">
@@ -373,6 +397,7 @@ export default function GstReturns() {
                       <td className="px-5 py-3 text-xs text-zinc-600">
                         {r.members.length ? r.members.map((m) => m.name).join(', ') : <span className="text-zinc-400">—</span>}
                       </td>
+                      <td className="px-5 py-3 text-right"><CustomerWhatsApp customer={r.customer} /></td>
                     </tr>
                   ))}
                 </tbody>
@@ -382,46 +407,57 @@ export default function GstReturns() {
         )}
       </Card>
 
-      {/* Date customization modal */}
       {dateModal && (
         <Modal
           open={true}
-          onClose={() => setDateModal(null)}
-          title={`Set Filing Date: ${dateModal.kind.toUpperCase()}`}
+          onClose={() => { if (!busyKey) setDateModal(null); }}
+          title={`${RETURN_LABEL[dateModal.kind]} ARN`}
           size="sm"
           footer={
             <>
-              <Button variant="secondary" onClick={() => setDateModal(null)}>
+              <Button variant="secondary" disabled={Boolean(busyKey)} onClick={() => setDateModal(null)}>
                 Cancel
               </Button>
               <Button
-                onClick={() => {
-                  handleMarkReturn(dateModal.filingId, dateModal.period, dateModal.kind, 'filed', dateModal.date);
-                  setDateModal(null);
-                }}
+                type="submit"
+                form="gst-return-arn"
+                loading={Boolean(busyKey)}
               >
-                Save as Done
+                Save ARN
               </Button>
             </>
           }
         >
-          <div className="space-y-3">
+          <form id="gst-return-arn" className="space-y-3" onSubmit={async (e) => {
+            e.preventDefault();
+            if (busyKey || !dateModal.date) return;
+            const saved = await handleMarkReturn(dateModal.filingId, dateModal.period, dateModal.kind, 'filed', dateModal.date, dateModal.arn);
+            if (saved) setDateModal(null);
+          }}>
             <div>
               <span className="text-xs text-zinc-500">Customer</span>
               <p className="font-semibold text-zinc-900">{dateModal.customerName}</p>
+              {dateModal.gstNumber && <p className="text-xs text-zinc-500">{dateModal.gstNumber}</p>}
             </div>
             <div>
               <span className="text-xs text-zinc-500">Period</span>
               <p className="text-sm font-medium text-zinc-700">{dateModal.period}</p>
             </div>
-            <Field label="Actual Filing Date">
+            <Field label="ARN" hint="15 letters and numbers" required>
+              <Input required autoFocus pattern="[A-Z0-9]{15}" maxLength={15} value={dateModal.arn} disabled={Boolean(busyKey)}
+                onChange={(e) => setDateModal({ ...dateModal, arn: e.target.value.toUpperCase() })} />
+            </Field>
+            <Field label="Actual Filing Date" required>
               <Input
                 type="date"
                 value={dateModal.date}
+                max={today}
+                required
+                disabled={Boolean(busyKey)}
                 onChange={(e) => setDateModal({ ...dateModal, date: e.target.value })}
               />
             </Field>
-          </div>
+          </form>
         </Modal>
       )}
     </div>

@@ -72,6 +72,18 @@ export default function ViewTaskDialog({ taskId, onClose, onChanged, canToggle =
             </div>
           </div>
 
+          {task.supportDetails && (
+            <div className="rounded-xl border border-zinc-200 p-4">
+              <h3 className="mb-3 text-sm font-semibold">Support query · {task.supportDetails.category}</h3>
+              <dl className="space-y-3 text-sm">
+                {task.supportService && <div><dt className="font-medium">Assigned service</dt><dd className="text-zinc-600">{task.supportService}</dd></div>}
+                {task.supportDetails.answers.map(({ question, answer }, index) => (
+                  <div key={index}><dt className="font-medium">{question}</dt><dd className="whitespace-pre-wrap break-words text-zinc-600">{answer}</dd></div>
+                ))}
+              </dl>
+            </div>
+          )}
+
           {task.checklist?.length > 0 && (
             <div>
               <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold text-zinc-700">
