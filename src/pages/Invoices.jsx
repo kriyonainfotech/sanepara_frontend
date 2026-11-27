@@ -211,7 +211,7 @@ export default function Invoices() {
   const s = data?.stats;
   return (
     <div>
-      <PageHeader title="Invoices" description="New sales for the same customer, GSTIN and date share one invoice. Open an invoice to print or save it as PDF."
+      <PageHeader title="Invoices" description="Sales for the same customer, GSTIN and date share one invoice. Open an invoice to print or save it as PDF."
         actions={<div className="w-44"><Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></div>} />
       {s && (
         <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
