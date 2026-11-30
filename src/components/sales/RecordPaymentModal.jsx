@@ -11,6 +11,7 @@ import { Field, Input, Select, Textarea } from '../ui/Field';
 import SearchSelect from '../tasks/SearchSelect';
 import BankSelect from '../BankSelect';
 import FirmSelect from '../FirmSelect';
+import ReceivePaymentDialog from './ReceivePaymentDialog';
 
 /**
  * Record Payment modal:
@@ -24,6 +25,9 @@ export default function RecordPaymentModal({ open, onClose, onDone, initialCusto
   const [search, setSearch] = useState('');
   const [selectedSale, setSelectedSale] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [multiple, setMultiple] = useState(false);
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [splitting, setSplitting] = useState(false);
 
   // Direct payment form states
   const [customers, setCustomers] = useState([]);
@@ -65,6 +69,9 @@ export default function RecordPaymentModal({ open, onClose, onDone, initialCusto
   useEffect(() => {
     if (!open) return;
     setSearch('');
+    setMultiple(false);
+    setSelectedIds([]);
+    setSplitting(false);
     setSelectedSale(initialSale || null);
     setTab('pending');
     setSales(null);
@@ -272,9 +279,18 @@ export default function RecordPaymentModal({ open, onClose, onDone, initialCusto
   };
 
   const pendingCount = (sales || []).length;
+  const receiptSales = (sales || []).filter((sale) => selectedIds.includes(sale._id));
   const leftOnSelected = selectedSale
     ? selectedSale.balance - (Number(saleForm.amount) || 0) - (Number(saleForm.discount) || 0)
     : 0;
+
+  if (open && splitting) {
+    return (
+      <ReceivePaymentDialog open sales={receiptSales} acrossCustomers
+        onClose={() => setSplitting(false)}
+        onDone={() => { onDone?.(); onClose(); }} />
+    );
+  }
 
   return (
     <Modal
@@ -316,6 +332,13 @@ export default function RecordPaymentModal({ open, onClose, onDone, initialCusto
             </Button>
             <Button type="submit" form="direct-payment-form" loading={saving}>
               Save Payment
+            </Button>
+          </>
+        ) : multiple ? (
+          <>
+            <Button variant="secondary" onClick={onClose}>Close</Button>
+            <Button disabled={receiptSales.length < 2} onClick={() => setSplitting(true)}>
+              Continue with {receiptSales.length} selected
             </Button>
           </>
         ) : (
@@ -441,6 +464,10 @@ export default function RecordPaymentModal({ open, onClose, onDone, initialCusto
       ) : tab === 'pending' ? (
         /* --- VIEW 2: Pending Sales List --- */
         <div>
+          <Button type="button" size="sm" variant="secondary" className="mb-3"
+            onClick={() => { setMultiple(!multiple); setSelectedIds([]); }}>
+            {multiple ? 'Switch to single sale' : 'Split one payment across sales'}
+          </Button>
           <div className="relative mb-3">
             <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
             <Input
@@ -482,9 +509,14 @@ export default function RecordPaymentModal({ open, onClose, onDone, initialCusto
                 <button
                   key={s._id}
                   type="button"
-                  onClick={() => setSelectedSale(s)}
-                  className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-zinc-50 transition-colors"
+                  aria-pressed={multiple ? selectedIds.includes(s._id) : undefined}
+                  onClick={() => {
+                    if (!multiple) return setSelectedSale(s);
+                    setSelectedIds((ids) => ids.includes(s._id) ? ids.filter((id) => id !== s._id) : [...ids, s._id]);
+                  }}
+                  className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-zinc-50 transition-colors ${multiple && selectedIds.includes(s._id) ? 'bg-emerald-50' : ''}`}
                 >
+                  {multiple && <span aria-hidden="true" className="w-5 shrink-0 text-emerald-700">{selectedIds.includes(s._id) ? '✓' : '□'}</span>}
                   <div className="min-w-0">
                     <div className="truncate text-sm font-medium text-zinc-900">
                       {s.customer?.businessName || '—'}

@@ -9,6 +9,8 @@ import BunchScheduleDialog from '../components/schedule/BunchScheduleDialog';
 import Modal from '../components/ui/Modal';
 import Button from '../components/ui/Button';
 import ConfirmDialog from '../components/ui/ConfirmDialog';
+import Tabs from '../components/ui/Tabs';
+import ServiceTracking from '../components/schedule/ServiceTracking';
 import { Field, Input } from '../components/ui/Field';
 
 const DISMISSED_KEY = 'schedule_dismissed_customers';
@@ -50,6 +52,7 @@ function RenameDialog({ item, onClose, onDone }) {
 export default function ScheduleManagement() {
   const { can } = useAuth();
   const canManage = can('schedule', 'manage');
+  const [view, setView] = useState('schedule');
   const [summary, setSummary] = useState([]);
   const [analytics, setAnalytics] = useState(null);
   const [bunches, setBunches] = useState([]);
@@ -151,6 +154,12 @@ export default function ScheduleManagement() {
         <p className="mt-1 text-sm text-zinc-500">Pick a customer and schedule a whole service — all its tasks go to the member together.</p>
       </div>
 
+      <Tabs className="mb-5" value={view} onChange={setView} items={[
+        { key: 'schedule', label: 'Schedule' },
+        { key: 'tracking', label: 'Service Tracking' },
+      ]} />
+      {view === 'tracking' ? <ServiceTracking /> : (
+        <>
       <StatsSection
         totalClients={clients.length}
         totalServices={analytics?.totalServices || 0}
@@ -172,6 +181,8 @@ export default function ScheduleManagement() {
             onEdit={(b) => setDialog({ bunch: b, mode: 'edit' })} onUnschedule={setUnscheduling} onRename={setRenaming} onDelete={setRemoving} />
         </div>
       </div>
+        </>
+      )}
 
       <BunchScheduleDialog bunch={dialog?.bunch} mode={dialog?.mode} customerName={selected?.businessName} members={members} onClose={() => setDialog(null)} onSubmit={submitSchedule} />
       <RenameDialog item={renaming} onClose={() => setRenaming(null)} onDone={refresh} />

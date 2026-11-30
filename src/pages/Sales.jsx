@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Banknote, Download, FileSpreadsheet, FileText, IndianRupee, Landmark, Plus, Receipt, Search, TrendingUp, Wallet } from 'lucide-react';
 import { api } from '../lib/api';
+import useQuickAdd from '../lib/useQuickAdd';
 import { useAuth } from '../context/AuthContext';
 import { formatMoney, localToday, longDay, shortDay } from '../lib/format';
 import { SALE_STATUS_TONE } from '../lib/sales';
@@ -17,6 +18,7 @@ import SaleDialog from '../components/sales/SaleDialog';
 import SaleDetail from '../components/sales/SaleDetail';
 import CollectDialog from '../components/sales/CollectDialog';
 import RecordPaymentModal from '../components/sales/RecordPaymentModal';
+import ReceivePaymentDialog from '../components/sales/ReceivePaymentDialog';
 import ImportCollectionModal from '../components/sales/ImportCollectionModal';
 import { downloadCsv } from '../lib/sheet';
 
@@ -31,7 +33,7 @@ function Stat({ label, value, icon: Icon, tone, sub }) {
   );
 }
 
-function SalesTab({ month, refreshKey, onOpen, onCollect, canCollect }) {
+function SalesTab({ month, date, refreshKey, onOpen, onCollect, canCollect, onPaymentSaved }) {
   const [data, setData] = useState(null);
   const [search, setSearch] = useState('');
   const [q, setQ] = useState('');
@@ -41,27 +43,50 @@ function SalesTab({ month, refreshKey, onOpen, onCollect, canCollect }) {
   const [services, setServices] = useState([]);
   const [partner, setPartner] = useState('');
   const [partners, setPartners] = useState([]);
+  const [selected, setSelected] = useState([]);
+  const [receiving, setReceiving] = useState(false);
   const { can } = useAuth();
 
+  useEffect(() => { setSelected([]); }, [refreshKey]);
   useEffect(() => { const t = setTimeout(() => setQ(search), 300); return () => clearTimeout(t); }, [search]);
   useEffect(() => { if (can('b2b', 'view')) api.get('/b2b').then((r) => setPartners(r.data.data)); }, [can]);
   useEffect(() => { api.get('/services', { params: { active: true } }).then((r) => setServices(r.data.services || [])).catch(() => setServices([])); }, []);
   useEffect(() => {
+    const controller = new AbortController();
     setData(null);
-    const queryMonth = status === 'open' && allPending ? 'all' : month;
+    const acrossMonths = !date && status === 'open' && allPending;
     api.get('/sales', {
+      signal: controller.signal,
       params: {
-        month: queryMonth,
-        ...(status === 'open' && allPending && { allPending: 'true' }),
+        ...(date ? { from: date, to: date } : { month: acrossMonths ? 'all' : month }),
         ...(q && { search: q }),
         ...(status && { status }),
         ...(partner && { b2bPartner: partner }),
         ...(service && { service }),
       },
-    }).then((r) => setData(r.data));
-  }, [month, q, status, partner, service, allPending, refreshKey]);
+    }).then((r) => { if (!controller.signal.aborted) setData(r.data); })
+      .catch((error) => {
+        if (!controller.signal.aborted) setData({ error: errorMessage(error) });
+      });
+    return () => controller.abort();
+  }, [month, date, q, status, partner, service, allPending, refreshKey]);
 
   const s = data?.stats;
+  const selectedTotal = selected.reduce((total, sale) => total + sale.balance, 0);
+  const isSelected = (sale) => selected.some((item) => item._id === sale._id);
+  const saleCheckbox = (sale) => (
+    <input
+      type="checkbox"
+      aria-label={`Select sale ${sale.saleNo} for payment`}
+      checked={isSelected(sale)}
+      onClick={(event) => event.stopPropagation()}
+      onChange={(event) => {
+        const checked = event.target.checked;
+        setSelected((items) => checked ? [...items, sale] : items.filter((item) => item._id !== sale._id));
+      }}
+      className="h-4 w-4 shrink-0 cursor-pointer accent-zinc-900"
+    />
+  );
   return (
     <>
       {s && (
@@ -86,7 +111,7 @@ function SalesTab({ month, refreshKey, onOpen, onCollect, canCollect }) {
             {['Pending', 'Partial', 'Cleared', 'Written Off'].map((x) => <option key={x}>{x}</option>)}
           </Select>
         </div>
-        {status === 'open' && (
+        {status === 'open' && !date && (
           <label className="flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs text-zinc-700 cursor-pointer select-none">
             <input
               type="checkbox"
@@ -114,15 +139,29 @@ function SalesTab({ month, refreshKey, onOpen, onCollect, canCollect }) {
           </div>
         )}
       </div>
+      {canCollect && selected.length > 0 && (
+        <div className="sticky top-0 z-10 mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-2 shadow-sm">
+          <span className="text-sm font-medium text-zinc-800" role="status">
+            {selected.length} selected · {formatMoney(selectedTotal)} pending
+          </span>
+          <div className="flex gap-2">
+            <Button size="sm" variant="ghost" onClick={() => setSelected([])}>Clear selection</Button>
+            <Button size="sm" icon={IndianRupee} onClick={() => setReceiving(true)}>Collect selected</Button>
+          </div>
+        </div>
+      )}
       <Card className="overflow-hidden">
-        {!data ? <Spinner /> : data.data.length === 0 ? (
-          <EmptyState icon={FileText} title="No sales in this period" message="Create a sale for a customer — or from a customer's page next to an assigned service." />
+        {!data ? <Spinner /> : data.error ? (
+          <p role="alert" className="p-5 text-sm text-rose-700">{data.error}</p>
+        ) : data.data.length === 0 ? (
+          <EmptyState icon={FileText} title={date ? 'No sales on this date' : 'No sales in this period'} message="Create a sale for a customer — or from a customer's page next to an assigned service." />
         ) : (
           <>
           <div className="grid gap-3 p-4 sm:grid-cols-2 lg:hidden">
             {data.data.map((s) => (
               <div key={s._id} onClick={() => onOpen(s._id)} className="cursor-pointer rounded-xl border border-zinc-200 p-4 hover:bg-zinc-50">
                 <div className="flex items-start justify-between gap-2">
+                  {canCollect && s.balance > 0 && saleCheckbox(s)}
                   <div className="min-w-0">
                     <div className="truncate font-medium">{s.customer?.businessName}</div>
                     {s.firmName && <div className="truncate text-xs text-blue-700">{s.firmName}{s.ownerName ? ` (${s.ownerName})` : ''}</div>}
@@ -147,6 +186,7 @@ function SalesTab({ month, refreshKey, onOpen, onCollect, canCollect }) {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-zinc-100 bg-zinc-50/70 text-left text-xs text-zinc-500">
+                  {canCollect && <th scope="col" className="w-10 pl-4"><span className="sr-only">Select for payment</span></th>}
                   <th className="px-4 py-2.5 font-medium">Sale</th>
                   <th className="px-4 py-2.5 font-medium">Customer / Work</th>
                   <th className="px-3 py-2.5 text-right font-medium">Prof. fee</th>
@@ -161,6 +201,7 @@ function SalesTab({ month, refreshKey, onOpen, onCollect, canCollect }) {
               <tbody className="divide-y divide-zinc-100">
                 {data.data.map((s) => (
                   <tr key={s._id} onClick={() => onOpen(s._id)} className="cursor-pointer hover:bg-zinc-50">
+                    {canCollect && <td className="pl-4">{s.balance > 0 && saleCheckbox(s)}</td>}
                     <td className="whitespace-nowrap px-4 py-3"><div className="font-mono text-xs font-semibold">{s.saleNo}</div><div className="text-xs text-zinc-500">{shortDay(s.saleDate)}</div></td>
                     <td className="px-4 py-3">
                       <div className="font-medium">{s.customer?.businessName}</div>
@@ -184,6 +225,14 @@ function SalesTab({ month, refreshKey, onOpen, onCollect, canCollect }) {
           </>
         )}
       </Card>
+      {canCollect && receiving && (
+        <ReceivePaymentDialog open acrossCustomers sales={selected}
+          onClose={() => setReceiving(false)}
+          onDone={() => {
+            setReceiving(false);
+            onPaymentSaved();
+          }} />
+      )}
     </>
   );
 }
@@ -200,12 +249,23 @@ const payRow = (p) => ({
 });
 const ddmmyyyy = (d) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
 
-function PaymentsTab({ month, refreshKey, onOpen }) {
+function PaymentsTab({ month, date, refreshKey, onOpen }) {
   const [data, setData] = useState(null);
   const [search, setSearch] = useState('');
   const [mode, setMode] = useState('');
   const [partner, setPartner] = useState('');
-  useEffect(() => { setData(null); api.get('/sales/payments', { params: { month } }).then((r) => setData(r.data)); }, [month, refreshKey]);
+  useEffect(() => {
+    const controller = new AbortController();
+    setData(null);
+    api.get('/sales/payments', {
+      params: date ? { from: date, to: date } : { month },
+      signal: controller.signal,
+    }).then((r) => { if (!controller.signal.aborted) setData(r.data); })
+      .catch((error) => {
+        if (!controller.signal.aborted) setData({ error: errorMessage(error) });
+      });
+    return () => controller.abort();
+  }, [month, date, refreshKey]);
   const s = data?.stats;
 
   const all = (data?.data || []).map((p) => ({ p, r: payRow(p) }));
@@ -219,7 +279,7 @@ function PaymentsTab({ month, refreshKey, onOpen }) {
 
   const download = () => downloadCsv(
     [['DATE', 'AMOUNT', 'MODE', 'SR NO', 'NAME', 'SERVICE', 'PARTNER NAME'], ...rows.map(({ r }) => [ddmmyyyy(r.date), String(r.amount), r.mode.toUpperCase(), r.srNo, r.name.toUpperCase(), r.service.toUpperCase(), r.partner.toUpperCase()])],
-    `collection-${month}.csv`
+    `collection-${date || month}.csv`
   );
 
   return (
@@ -245,7 +305,9 @@ function PaymentsTab({ month, refreshKey, onOpen }) {
         </div>
       )}
       <Card className="overflow-hidden">
-        {!data ? <Spinner /> : all.length === 0 ? (
+        {!data ? <Spinner /> : data.error ? (
+          <p role="alert" className="p-5 text-sm text-rose-700">{data.error}</p>
+        ) : all.length === 0 ? (
           <EmptyState icon={Banknote} title="No payments in this period" />
         ) : rows.length === 0 ? (
           <EmptyState icon={Search} title="No entries match" message="Try another search or filter." />
@@ -404,7 +466,8 @@ export default function Sales() {
   const { can } = useAuth();
   const [tab, setTab] = useState('sales');
   const [month, setMonth] = useState(localToday().slice(0, 7));
-  const [newOpen, setNewOpen] = useState(false);
+  const [date, setDate] = useState('');
+  const [newOpen, setNewOpen] = useQuickAdd(can('sales', 'create'));
   const [openId, setOpenId] = useState(null);
   const [collecting, setCollecting] = useState(null);
   const [recordOpen, setRecordOpen] = useState(false);
@@ -413,6 +476,11 @@ export default function Sales() {
   const [refreshKey, setRefreshKey] = useState(0);
   const refresh = useCallback(() => setRefreshKey((k) => k + 1), []);
   const canCollect = can('sales', 'collect') || can('sales', 'edit');
+  const today = localToday();
+  const selectDate = (value) => {
+    setDate(value);
+    if (value) setMonth(value.slice(0, 7));
+  };
 
   return (
     <div>
@@ -422,19 +490,27 @@ export default function Sales() {
         actions={
           <>
             {tab !== 'outstanding' && (
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button type="button" variant={date === today ? 'primary' : 'secondary'} onClick={() => selectDate(today)}>Today</Button>
+                <div className="w-36">
+                  <Input type="date" title="Filter by date" placeholder="Select date" value={date} onChange={(e) => selectDate(e.target.value)} />
+                </div>
                 <div className="w-40">
                   <Input
                     type="month"
-                    value={month === 'all' ? '' : month}
-                    onChange={(e) => e.target.value && setMonth(e.target.value)}
-                    disabled={month === 'all'}
+                    value={date || month === 'all' ? '' : month}
+                    title="Filter by month"
+                    onChange={(e) => {
+                      if (!e.target.value) return;
+                      setDate('');
+                      setMonth(e.target.value);
+                    }}
                   />
                 </div>
                 <Button
                   size="sm"
                   variant={month === 'all' ? 'primary' : 'secondary'}
-                  onClick={() => setMonth(month === 'all' ? localToday().slice(0, 7) : 'all')}
+                  onClick={() => { setDate(''); setMonth(month === 'all' ? today.slice(0, 7) : 'all'); }}
                   title={month === 'all' ? 'Filter by month' : 'Show all months across all time'}
                 >
                   {month === 'all' ? 'All Time' : 'All'}
@@ -448,8 +524,8 @@ export default function Sales() {
         }
       />
       <Tabs className="mb-5" value={tab} onChange={setTab} items={[{ key: 'sales', label: 'Sales' }, { key: 'payments', label: 'Payments Received' }, { key: 'outstanding', label: 'Outstanding' }]} />
-      {tab === 'sales' && <SalesTab month={month} refreshKey={refreshKey} onOpen={setOpenId} onCollect={setCollecting} canCollect={canCollect} />}
-      {tab === 'payments' && <PaymentsTab month={month} refreshKey={refreshKey} onOpen={setOpenId} />}
+      {tab === 'sales' && <SalesTab month={month} date={date} refreshKey={refreshKey} onOpen={setOpenId} onCollect={setCollecting} canCollect={canCollect} onPaymentSaved={refresh} />}
+      {tab === 'payments' && <PaymentsTab month={month} date={date} refreshKey={refreshKey} onOpen={setOpenId} />}
       {tab === 'outstanding' && <OutstandingTab refreshKey={refreshKey} onCollect={canCollect ? setOutstandingCustomer : undefined} />}
 
       <SaleDialog open={newOpen} onClose={() => setNewOpen(false)} onSaved={refresh} />

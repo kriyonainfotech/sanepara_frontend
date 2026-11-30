@@ -15,12 +15,13 @@ import FirmSelect from '../FirmSelect';
  * Create / edit a sale. `preset` can fix the customer and pre-pick an assigned
  * service (e.g. "Create sale" from the customer page).
  */
-export default function SaleDialog({ open, onClose, onSaved, sale, preset }) {
+export default function SaleDialog({ open, onClose, onSaved, sale, preset, invoiceMode = false }) {
   const { user, can } = useAuth();
   const editing = Boolean(sale?._id);
   const [customers, setCustomers] = useState([]);
   const [services, setServices] = useState([]); // customer's assigned services
   const [allServices, setAllServices] = useState([]); // company master services
+  const [serviceHint, setServiceHint] = useState('');
   const [gsts, setGsts] = useState([]); // customer's firms
   const [members, setMembers] = useState([]);
   const [partners, setPartners] = useState([]);
@@ -44,7 +45,17 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset }) {
       .catch((err) => {
         if (!controller.signal.aborted) toast.error(errorMessage(err));
       });
-    api.get('/services', { params: { active: true } }).then((r) => setAllServices(r.data.services || [])).catch(() => setAllServices([]));
+    setAllServices([]);
+    setServiceHint('Loading company services…');
+    api.get('/services/sale-options', { signal: controller.signal })
+      .then(({ data }) => {
+        if (controller.signal.aborted) return;
+        setAllServices(data.services || []);
+        setServiceHint(data.services?.length ? '' : 'No active company services found.');
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) setServiceHint(`Could not load company services. ${errorMessage(error)}`);
+      });
     api.get('/users', { params: { active: true } }).then((r) => setMembers(r.data.users));
     api.get('/b2b').then((r) => setPartners(r.data.data.filter((p) => p.isActive || p._id === (sale?.b2bPartner?._id || sale?.b2bPartner)))).catch(() => setPartners([]));
     setF(
@@ -67,14 +78,19 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset }) {
   // Load the chosen customer's assigned services.
   useEffect(() => {
     if (!open || !f.customer) { setGsts([]); return setServices([]); }
-    api.get(`/customers/${f.customer}`).then((r) => {
-      setServices(r.data.services);
+    const controller = new AbortController();
+    setServices([]);
+    setGsts([]);
+    api.get(`/customers/${f.customer}`, { signal: controller.signal }).then((r) => {
+      if (controller.signal.aborted) return;
+      setServices(r.data.services || []);
       const list = r.data.customer.gsts || [];
       setGsts(list);
       // A customer with a single firm bills to it by default.
       if (!editing && list.length === 1) setF((x) => (x.customerService || x.gstNumber ? x : { ...x, gstNumber: list[0].gstNumber }));
-    }).catch(() => { setServices([]); setGsts([]); });
-  }, [open, f.customer]);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [open, f.customer, editing]);
 
   const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
   const pickCustomer = (id) => {
@@ -127,6 +143,22 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset }) {
       }),
     }));
   };
+  const serviceValue = (item) => item.customerService ? `cs:${item.customerService}` : item.service ? `s:${item.service}` : 'all';
+  const serviceOptions = [
+    ...services.map((item) => ({
+      value: `cs:${item._id}`,
+      label: [item.service?.name || 'Assigned service', item.periodLabel, item.firmName || item.gstNumber,
+        item.billing ? 'Already billed' : 'Assigned'].filter(Boolean).join(' · '),
+    })),
+    ...allServices.map((item) => ({
+      value: `s:${item._id}`,
+      label: [item.name, item.price > 0 && formatMoney(item.price)].filter(Boolean).join(' · '),
+    })),
+  ];
+  const currentService = serviceValue(f);
+  const mainServiceOptions = editing && currentService !== 'all' && !serviceOptions.some((item) => item.value === currentService)
+    ? [...serviceOptions, { value: currentService, label: sale.service?.name || sale.title }]
+    : serviceOptions;
   const pickPartner = (id) => setF((x) => ({ ...x, b2bPartner: id, b2bPercent: partners.find((p) => p._id === id)?.percentage ?? '' }));
 
   const feeTotal = (item) => (Math.round((Number(item.professionalFee) || 0) * 100) + Math.round((Number(item.govtFee) || 0) * 100)) / 100;
@@ -167,10 +199,10 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset }) {
   };
 
   return (
-    <Modal open={open} onClose={addingCustomer ? () => {} : onClose} size="lg" scroll title={editing ? `Edit Sale ${sale.saleNo}` : 'New Sale'} footer={
+    <Modal open={open} onClose={addingCustomer ? () => {} : onClose} size="lg" scroll title={editing ? `Edit Sale ${sale.saleNo}` : invoiceMode ? 'Create Invoice' : 'New Sale'} footer={
       <>
         <Button variant="secondary" onClick={onClose} disabled={addingCustomer}>Cancel</Button>
-        <Button type="submit" form="sale-form" loading={saving} disabled={customerFormOpen}>{editing ? 'Save Changes' : 'Create Sale'}</Button>
+        <Button type="submit" form="sale-form" loading={saving} disabled={customerFormOpen}>{editing ? 'Save Changes' : invoiceMode ? 'Create Invoice' : 'Create Sale'}</Button>
       </>
     }>
       <form id="sale-form" onSubmit={submit} className="space-y-4">
@@ -199,41 +231,20 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset }) {
               )}
             </Field>
           )}
-          <Field label="Service / Work" hint="Pick an assigned service, a company service, or choose 'Other work'">
-            <Select
-              value={f.customerService ? `cs:${f.customerService}` : f.service ? `s:${f.service}` : ''}
-              onChange={(e) => {
-                const val = e.target.value;
-                if (!val) {
-                  setF((x) => ({ ...x, customerService: '', service: '' }));
-                } else if (val.startsWith('cs:')) {
-                  pickAssignedService(val.slice(3));
-                } else if (val.startsWith('s:')) {
-                  pickMasterService(val.slice(2));
-                }
-              }}
+          <Field label="Service / Work" hint={serviceHint || 'Search assigned or company services, or choose Other work.'}>
+            <SearchSelect
+              width="w-full"
+              options={mainServiceOptions}
+              value={currentService}
+              allLabel="Other work / Custom"
+              placeholder="Search services..."
               disabled={!f.customer}
-            >
-              <option value="">— Other work / Custom —</option>
-              {services.length > 0 && (
-                <optgroup label="Customer's Assigned Services">
-                  {services.map((s) => (
-                    <option key={s._id} value={`cs:${s._id}`}>
-                      {s.service?.name}{s.periodLabel ? ` · ${s.periodLabel}` : ''}{s.firmName || s.gstNumber ? ` · ${s.firmName || s.gstNumber}` : ''}{s.billing ? ' (already billed)' : ''}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {allServices.length > 0 && (
-                <optgroup label="Company Services">
-                  {allServices.map((s) => (
-                    <option key={s._id} value={`s:${s._id}`}>
-                      {s.name} {s.price ? `(₹${s.price})` : ''}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-            </Select>
+              onChange={(value) => {
+                if (value === 'all') setF((x) => ({ ...x, customerService: '', service: '' }));
+                else if (value.startsWith('cs:')) pickAssignedService(value.slice(3));
+                else pickMasterService(value.slice(2));
+              }}
+            />
           </Field>
         </div>
         <FirmSelect gsts={gsts} value={f.gstNumber} onChange={(v) => set('gstNumber', v)} customerName={customers.find((c) => c._id === f.customer)?.businessName}
@@ -258,11 +269,9 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset }) {
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <Field label="Service / Work">
-                    <Select value={item.customerService ? `cs:${item.customerService}` : item.service ? `s:${item.service}` : ''} onChange={(e) => pickItemService(item, e.target.value)}>
-                      <option value="">Other work / Custom</option>
-                      {services.map((service) => <option key={service._id} value={`cs:${service._id}`}>{[service.service?.name, service.periodLabel, service.firmName].filter(Boolean).join(' · ')}</option>)}
-                      {allServices.map((service) => <option key={service._id} value={`s:${service._id}`}>{service.name}</option>)}
-                    </Select>
+                    <SearchSelect width="w-full" options={serviceOptions} value={serviceValue(item)}
+                      allLabel="Other work / Custom" placeholder="Search services..."
+                      disabled={!f.customer} onChange={(value) => pickItemService(item, value)} />
                   </Field>
                   <Field label="Work / description" required>
                     <Input required value={item.title} onChange={(e) => updateItem(item.key, { title: e.target.value })} />

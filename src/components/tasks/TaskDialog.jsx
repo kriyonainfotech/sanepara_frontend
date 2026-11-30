@@ -37,7 +37,7 @@ export default function TaskDialog({ open, onClose, onSubmit, initialData, type 
   }, [open]);
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
-  const assignable = members.filter((m) => (type === 'Team' ? m.role === 'team' : type === 'Admin' ? m.role === 'admin' : false));
+  const assignable = editing ? members : members.filter((m) => (type === 'Team' ? m.role === 'team' : type === 'Admin' ? m.role === 'admin' : false));
 
   const submit = async (e) => {
     e.preventDefault();
@@ -73,9 +73,9 @@ export default function TaskDialog({ open, onClose, onSubmit, initialData, type 
           <Textarea rows={3} value={form.description || ''} onChange={set('description')} placeholder="Add detailed requirements here..." />
         </Field>
 
-        {(type === 'Team' || type === 'Admin') && (
+        {(editing || type === 'Team' || type === 'Admin') && (
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label={type === 'Team' ? 'Assign To (Team)' : 'Assign To (Admin)'} required>
+            <Field label="Assign To" required>
               <Select required value={form.assignedTo || ''} onChange={set('assignedTo')}>
                 <option value="">Select member…</option>
                 {assignable.map((m) => (

@@ -24,9 +24,9 @@ export const NAV = [
       { to: '/customers', label: 'Customers', icon: Users, ready: true, perm: ['customers', 'view'] },
       { to: '/services', label: 'Services', icon: Layers, ready: true, perm: ['services', 'view'] },
       { to: '/schedule', label: 'Schedule Management', icon: CalendarClock, ready: true, perm: ['schedule', 'view'] },
-      { to: '/tasks', label: 'Tasks Management', icon: NotebookPen, ready: true, perm: ['tasks', 'view'] },
+      { to: '/tasks', label: 'Tasks Management', icon: NotebookPen, ready: true, roles: ['superadmin', 'admin'] },
       { to: '/support-queries', label: 'Support Queries', icon: MessageCircle, ready: true, superAdmin: true },
-      { to: '/my-tasks', label: 'My Tasks', icon: ListChecks, ready: true, hideIf: ['tasks', 'view'] },
+      { to: '/my-tasks', label: 'My Tasks', icon: ListChecks, ready: true },
       { to: '/daily-tasks', label: 'Daily Tasks', icon: CalendarDays, ready: true, perm: ['tasks', 'rituals'] },
       { to: '/checklist-templates', label: 'Checklist Templates', icon: FileCheck, ready: true, perm: ['tasks', 'templates'] },
       { to: '/gst-filing', label: 'Running GST Filing', icon: FileCheck2, ready: true, perm: ['gst_filing', 'view'] },
@@ -70,8 +70,9 @@ export const NAV = [
   },
 ];
 
-export const canSee = (item, { can, isSuperAdmin }) => {
+export const canSee = (item, { can, isSuperAdmin, user }) => {
   if (item.superAdmin) return isSuperAdmin;
+  if (item.roles && !item.roles.includes(user?.role)) return false;
   if (item.hideIf && can(...item.hideIf)) return false;
   if (!item.perm) return true;
   return (Array.isArray(item.perm[0]) ? item.perm : [item.perm]).some((p) => can(...p));

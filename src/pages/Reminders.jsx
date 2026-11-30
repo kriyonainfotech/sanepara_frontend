@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { BellRing, CheckCircle2, ExternalLink, MessageCircle, MessageSquareText, Send, ShoppingCart, Receipt } from 'lucide-react';
+import { BellRing, CheckCircle2, ExternalLink, MessageCircle, MessageSquareText, Phone, Send, ShoppingCart, Receipt } from 'lucide-react';
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { formatDate, monthLabel } from '../lib/format';
@@ -76,6 +76,31 @@ function ReceivedToggle({ on, disabled, onChange, label, icon: Icon }) {
   );
 }
 
+function CallStatus({ row, canMark, onMark }) {
+  const [saving, setSaving] = useState(false);
+  const done = row.callDone;
+  return (
+    <div className="space-y-1 text-xs">
+      {canMark ? (
+        <Button type="button" size="sm" variant="secondary" icon={done ? CheckCircle2 : Phone} loading={saving}
+          aria-pressed={Boolean(done)} title={done ? 'Undo Call Done' : 'Mark Call Done'}
+          className={done ? '!text-emerald-700' : ''}
+          onClick={async () => {
+            setSaving(true);
+            try {
+              await onMark(row, { callDone: !done });
+            } finally {
+              setSaving(false);
+            }
+          }}>
+          {done ? 'Call Done · Undo' : 'Call Done'}
+        </Button>
+      ) : done && <Badge tone="green">Call Done</Badge>}
+      {done && <div className="text-zinc-500">{[formatDate(done.at), done.by?.name].filter(Boolean).join(' · ')}</div>}
+    </div>
+  );
+}
+
 export default function Reminders() {
   const { can } = useAuth();
   const canMark = can('reminders', 'mark');
@@ -96,8 +121,20 @@ export default function Reminders() {
 
   const mark = async (row, patch) => {
     try {
-      await api.put(`/reminders/${row._id}/mark`, patch);
-      load();
+      const { data: result } = await api.put(`/reminders/${row._id}/mark`, patch);
+      if (typeof patch.callDone === 'boolean') {
+        if (Boolean(result.data?.callDone) !== patch.callDone) {
+          toast.error('Call status was not saved. Restart the CRM API with the latest server code.');
+          return;
+        }
+        setData((current) => current && ({
+          ...current,
+          data: current.data.map((item) => item._id === row._id ? { ...item, callDone: result.data.callDone } : item),
+        }));
+        toast.success(patch.callDone ? 'Call marked done' : 'Call status cleared');
+      } else {
+        await load();
+      }
     } catch (e) {
       toast.error(errorMessage(e));
     }
@@ -183,6 +220,7 @@ export default function Reminders() {
                           <ReceivedToggle label="Purchase" icon={ShoppingCart} on={r.purchase.received} disabled={!canMark} onChange={(v) => mark(r, { purchase: v })} />
                           <ReceivedToggle label="Sales" icon={Receipt} on={r.sales.received} disabled={!canMark} onChange={(v) => mark(r, { sales: v })} />
                         </div>
+                        <div className="mt-3"><CallStatus row={r} canMark={canMark} onMark={mark} /></div>
                         <div className="mt-auto flex items-end justify-between gap-2 pt-3">
                           <div className="text-xs text-zinc-500">
                             {last ? <>Last reminder {formatDate(last.at)} {last.ok ? '' : <span className="text-red-600">· failed</span>}<div className="text-zinc-400">{r.sends.length} sent{last.by?.name ? ` · ${last.by.name}` : ''}</div></> : <span className="text-zinc-400">Not sent yet</span>}
@@ -200,7 +238,7 @@ export default function Reminders() {
                 <table className="w-full text-sm">
                   <thead><tr className="border-b border-zinc-100 bg-zinc-50/70 text-left text-xs text-zinc-500">
                     {canSend && <th className="w-10 px-5 py-2.5"><Checkbox checked={allSelected} indeterminate={!allSelected && selectable.some((r) => selected.has(r._id))} onChange={(v) => setSelected(v ? new Set(selectable.map((r) => r._id)) : new Set())} /></th>}
-                    <th className="px-3 py-2.5 font-medium">Customer</th><th className="px-3 py-2.5 font-medium">Bills</th><th className="px-3 py-2.5 font-medium">Last reminder</th><th className="px-5 py-2.5" />
+                    <th className="px-3 py-2.5 font-medium">Customer</th><th className="px-3 py-2.5 font-medium">Bills</th><th className="px-3 py-2.5 font-medium">Last reminder</th><th className="px-3 py-2.5 font-medium">Call</th><th className="px-5 py-2.5" />
                   </tr></thead>
                   <tbody className="divide-y divide-zinc-100">
                     {rows.map((r) => {
@@ -221,6 +259,7 @@ export default function Reminders() {
                           <td className="px-3 py-3 text-xs text-zinc-500">
                             {last ? <>{formatDate(last.at)} {last.ok ? '' : <span className="text-red-600">· failed</span>}<div className="text-zinc-400">{r.sends.length} sent{last.by?.name ? ` · ${last.by.name}` : ''}</div></> : <span className="text-zinc-400">Not sent</span>}
                           </td>
+                          <td className="px-3 py-3"><CallStatus row={r} canMark={canMark} onMark={mark} /></td>
                           <td className="px-5 py-3 text-right">
                             {canSend && !isDone(r) && <Button size="sm" variant="secondary" icon={MessageCircle} disabled={!r.hasMobile || sending} onClick={() => send([r._id])}>Remind</Button>}
                             {isDone(r) && <Badge tone="green">Complete</Badge>}

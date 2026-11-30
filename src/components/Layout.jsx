@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { ChevronsUpDown, KeyRound, LogOut, Menu, X } from 'lucide-react';
+import { ChevronsUpDown, KeyRound, ListChecks, LogOut, Menu, QrCode, Search, TrendingUp, UserPlus, Wallet, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { navFor } from '../lib/nav';
 import { ROLE_LABEL } from '../lib/format';
@@ -9,6 +9,7 @@ import Avatar from './ui/Avatar';
 import ChangePasswordModal from './ChangePasswordModal';
 import ClockPill from './attendance/ClockPill';
 import ClockInPrompt from './attendance/ClockInPrompt';
+import QuickSearch from './QuickSearch';
 import { AttendanceProvider } from '../context/AttendanceContext';
 
 function Brand() {
@@ -105,6 +106,45 @@ function Sidebar({ onNavigate, hasNewSupport }) {
   );
 }
 
+function QuickActions() {
+  const { can } = useAuth();
+  const [searchOpen, setSearchOpen] = useState(false);
+  const actions = [
+    { to: '/customers?quickAdd=1', label: 'Customer', icon: UserPlus, allowed: can('customers', 'view') && can('customers', 'create') },
+    { to: '/sales?quickAdd=1', label: 'Sale', icon: TrendingUp, allowed: can('sales', 'view') && can('sales', 'create') },
+    { to: '/collection?quickAdd=1', label: 'Collection', icon: Wallet, allowed: can('collection', 'view') && can('sales', 'view') && (can('sales', 'collect') || can('sales', 'edit')) },
+    { to: '/payment-qr', label: 'Payment QR', icon: QrCode, allowed: can('payment_qr', 'use') },
+  ].filter(({ allowed }) => allowed);
+  const button = 'flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-left text-sm font-medium text-zinc-700 hover:border-zinc-300 hover:bg-zinc-100';
+  const tab = ({ isActive }) => `${button} ${isActive ? 'border-zinc-400 bg-zinc-100 text-zinc-900' : ''}`;
+
+  return (
+    <nav aria-label="Quick actions" className="shrink-0 border-b border-zinc-200 pb-4 xl:w-40 xl:border-b-0 xl:pb-0">
+      {actions.length > 0 && (
+        <>
+          <h2 className="mb-2 text-xs font-semibold text-zinc-500">Quick Add</h2>
+          <div className="flex flex-wrap gap-2 xl:flex-col">
+            {actions.map(({ to, label, icon: Icon }) => (
+              <NavLink key={to} to={to} end className={button}>
+                <Icon className="h-4 w-4 shrink-0" /> {label}
+              </NavLink>
+            ))}
+          </div>
+        </>
+      )}
+      <div className={`flex flex-wrap gap-2 xl:flex-col ${actions.length ? 'mt-4' : ''}`}>
+        <NavLink to="/my-tasks" className={tab}>
+          <ListChecks className="h-4 w-4 shrink-0" /> My Tasks
+        </NavLink>
+        <button type="button" className={button} onClick={() => setSearchOpen(true)}>
+          <Search className="h-4 w-4 shrink-0" /> Search
+        </button>
+      </div>
+      {searchOpen && <QuickSearch onClose={() => setSearchOpen(false)} />}
+    </nav>
+  );
+}
+
 export default function Layout() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [hasNewSupport, setHasNewSupport] = useState(false);
@@ -148,8 +188,11 @@ export default function Layout() {
           <Brand />
         </header>
         <main className="flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-7xl px-4 py-6 sm:px-8 sm:py-8">
-            <Outlet />
+          <div className="mx-auto flex max-w-[96rem] flex-col gap-5 px-4 py-6 sm:px-8 sm:py-8 xl:flex-row xl:gap-6">
+            <QuickActions />
+            <div className="min-w-0 flex-1">
+              <Outlet />
+            </div>
           </div>
         </main>
       </div>

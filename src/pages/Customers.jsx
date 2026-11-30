@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, FileSpreadsheet, Plus, Search, Users, X } from 'lucide-react';
 import { api } from '../lib/api';
+import useQuickAdd from '../lib/useQuickAdd';
 import { useAuth } from '../context/AuthContext';
 import { formatDate } from '../lib/format';
 import { gstLabel } from '../lib/gst';
@@ -36,7 +37,7 @@ export default function Customers() {
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
   const [data, setData] = useState(null);
-  const [formOpen, setFormOpen] = useState(false);
+  const [formOpen, setFormOpen] = useQuickAdd(canCreate);
   const [importOpen, setImportOpen] = useState(false);
   const [filters, setFilters] = useState(NO_FILTERS);
   const [services, setServices] = useState([]);

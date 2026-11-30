@@ -7,7 +7,7 @@ import { PAY_MODES } from '../../lib/sales';
 import Modal from '../ui/Modal';
 import Button from '../ui/Button';
 import { Field, Input, Select } from '../ui/Field';
-import BankSelect from '../BankSelect';
+import BankSelect, { useBankOptions } from '../BankSelect';
 
 const round = (n) => Math.round(n * 100) / 100;
 
@@ -24,13 +24,14 @@ const autoSplit = (sales, amount) => {
 };
 
 // One payment from the customer covering several pending sales (e.g. all their firms).
-export default function ReceivePaymentDialog({ open, customerId, customerName, sales, onClose, onDone }) {
+export default function ReceivePaymentDialog({ open, customerId, customerName, sales, onClose, onDone, acrossCustomers = false }) {
   const pending = useMemo(() => (sales || []).filter((s) => s.balance > 0).sort((a, b) => a.saleDate.localeCompare(b.saleDate)), [sales]);
   const due = round(pending.reduce((a, s) => a + s.balance, 0));
   const [f, setF] = useState({});
   const [split, setSplit] = useState({});
   const [manual, setManual] = useState(false);
   const [saving, setSaving] = useState(false);
+  const banks = useBankOptions();
 
   useEffect(() => {
     if (!open) return;
@@ -51,9 +52,10 @@ export default function ReceivePaymentDialog({ open, customerId, customerName, s
   // Pending sales grouped by firm.
   const groups = [];
   for (const s of pending) {
-    const key = s.gstNumber || '';
+    const customer = acrossCustomers ? s.customer?.businessName || 'Customer' : customerName;
+    const key = `${acrossCustomers ? s.customer?._id : ''}:${s.gstNumber || ''}`;
     let g = groups.find((x) => x.key === key);
-    if (!g) groups.push((g = { key, label: s.firmName || (key ? key : customerName), owner: s.ownerName, gstNumber: s.gstNumber, list: [] }));
+    if (!g) groups.push((g = { key, label: s.firmName || s.gstNumber || customer, owner: acrossCustomers && s.firmName ? customer : s.ownerName, gstNumber: s.gstNumber, list: [] }));
     g.list.push(s);
   }
 
@@ -62,12 +64,18 @@ export default function ReceivePaymentDialog({ open, customerId, customerName, s
     if (amount <= 0) return toast.error('Enter the amount received');
     if (over) return toast.error(`Only ${formatMoney(over.balance)} is pending on ${over.saleNo}`);
     if (splitTotal !== amount) return toast.error(`Split over sales (${formatMoney(splitTotal)}) must equal the amount received (${formatMoney(amount)})`);
+    const bank = f.bank || banks?.[0]?._id;
+    if (acrossCustomers && !bank) return toast.error('Select the account that received the payment');
     setSaving(true);
     try {
       const allocations = pending.filter((s) => Number(split[s._id]) > 0).map((s) => ({ sale: s._id, amount: Number(split[s._id]) }));
-      const { data } = await api.post('/sales/receive', { ...f, customer: customerId, amount, allocations });
+      const { data } = await api.post('/sales/receive', {
+        ...f, amount, allocations,
+        ...(acrossCustomers ? { bank, acrossCustomers: true } : { customer: customerId }),
+      });
       toast.success(data.message);
-      onDone?.(); onClose();
+      if (!acrossCustomers) onClose();
+      onDone?.();
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -76,7 +84,7 @@ export default function ReceivePaymentDialog({ open, customerId, customerName, s
   };
 
   return (
-    <Modal open={open} onClose={onClose} size="lg" scroll title="Receive payment" description={`From ${customerName} — one payment for all pending sales of their firms`} footer={
+    <Modal open={open} onClose={() => { if (!saving) onClose(); }} size="lg" scroll title="Receive payment" description={acrossCustomers ? 'One receipt for the selected sales' : `From ${customerName} — one payment for all pending sales of their firms`} footer={
       <><Button variant="secondary" onClick={onClose}>Cancel</Button><Button type="submit" form="receive-form" loading={saving} disabled={!pending.length}>Save Payment</Button></>
     }>
       {!pending.length ? <p className="py-6 text-center text-sm text-zinc-500">Nothing is pending for this customer.</p> : (

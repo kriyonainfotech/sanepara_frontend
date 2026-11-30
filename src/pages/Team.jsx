@@ -173,7 +173,10 @@ function ActivityLog({ member, onClose }) {
                 <span className="font-medium">{entry.action}</span>
                 <time className="text-xs text-zinc-500">{new Date(entry.date).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</time>
               </div>
-              <div className="text-zinc-600">{entry.title}</div>
+              {entry.title && entry.title !== entry.clientName && <div className="text-zinc-600">{entry.title}</div>}
+              {entry.clientName && (
+                <div className="mt-0.5 text-xs text-zinc-500">Client <span className="font-medium text-zinc-800">{entry.clientName}</span></div>
+              )}
               {Number.isFinite(entry.amount) && <div className="text-zinc-600">{formatMoney(entry.amount)}</div>}
               {entry.note && <p className="mt-1 whitespace-pre-wrap break-words text-zinc-600">{entry.note}</p>}
             </li>

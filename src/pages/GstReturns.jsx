@@ -4,7 +4,7 @@ import toast from 'react-hot-toast';
 import { CheckCircle2, ChevronLeft, ChevronRight, ClipboardList, FileCheck2, FileClock, MessageCircle, Phone, Search, Users } from 'lucide-react';
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
-import { localToday, shiftMonth, shortDay } from '../lib/format';
+import { formatMoney, localToday, shiftMonth, shortDay } from '../lib/format';
 import PageHeader from '../components/PageHeader';
 import StatCard from '../components/StatCard';
 import Card from '../components/ui/Card';
@@ -126,9 +126,71 @@ function WorkCell({ row }) {
   return <Progress done={row.work.steps.completed} total={row.work.steps.total} className="w-28" />;
 }
 
+function BillingCell({ row, onBill }) {
+  if (row.billing) {
+    return (
+      <div className="space-y-1 text-xs">
+        <Badge tone="green">Billed {formatMoney(row.billing.amount)}</Badge>
+        {row.billing.balance > 0 && <div className="text-rose-700">{formatMoney(row.billing.balance)} due</div>}
+      </div>
+    );
+  }
+  if (!row.done || row.billing !== null) return <span className="text-xs text-zinc-400">—</span>;
+  return (
+    <div className="space-y-1">
+      <Badge tone="amber">No linked sale</Badge>
+      {onBill && <div><Button type="button" size="sm" variant="secondary" onClick={() => onBill(row)}>Add filing fee</Button></div>}
+    </div>
+  );
+}
+
+function FilingFeeDialog({ row, onClose, onSaved }) {
+  const [fee, setFee] = useState(row.monthlyFilingFee ?? '');
+  const [date, setDate] = useState(localToday());
+  const [saving, setSaving] = useState(false);
+  const submit = async (event) => {
+    event.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    try {
+      const { data } = await api.post(`/gst-filing/${row.filingId}/bill-period`, {
+        period: row.period, professionalFee: Number(fee), saleDate: date,
+      });
+      toast.success(data.message);
+      onSaved();
+      onClose();
+    } catch (error) {
+      toast.error(errorMessage(error));
+      if (error.response?.status === 409) onSaved();
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <Modal open title="Add filing fee" description={[row.customer.businessName, row.gstNumber, row.periodLabel].filter(Boolean).join(' · ')}
+      onClose={() => { if (!saving) onClose(); }} footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button type="submit" form="filing-fee" loading={saving}>Create Sale</Button>
+        </>
+      }>
+      <form id="filing-fee" onSubmit={submit} className="space-y-3">
+        <Field label="Professional fee (₹)" required>
+          <Input type="number" required min="0.01" step="0.01" autoFocus value={fee} onChange={(e) => setFee(e.target.value)} />
+        </Field>
+        <Field label="Sale date" required>
+          <Input type="date" required value={date} onChange={(e) => setDate(e.target.value)} />
+        </Field>
+        <p className="text-xs text-zinc-500">If you already entered a sale manually for this GSTIN and period, check it in Sales before creating another.</p>
+      </form>
+    </Modal>
+  );
+}
+
 export default function GstReturns() {
   const { can } = useAuth();
   const canManage = can('gst_filing', 'manage');
+  const showBilling = can('sales', 'view') || can('sales', 'create');
   const today = localToday();
   const [params, setParams] = useSearchParams();
   const month = isMonth(params.get('month')) ? params.get('month') : lastMonth();
@@ -140,6 +202,8 @@ export default function GstReturns() {
   const [data, setData] = useState(null);
   const [busyKey, setBusyKey] = useState(null);
   const [dateModal, setDateModal] = useState(null);
+  const [billingRow, setBillingRow] = useState(null);
+  const openBilling = can('sales', 'create') ? setBillingRow : undefined;
 
   useEffect(() => {
     api.get('/users', { params: { active: true } })
@@ -172,7 +236,7 @@ export default function GstReturns() {
     setBusyKey(key);
     try {
       const endpoint = returnStatus === 'filed' ? 'return-arn' : 'mark-return';
-      await api.post(`/gst-filing/${filingId}/${endpoint}`, {
+      const { data: result } = await api.post(`/gst-filing/${filingId}/${endpoint}`, {
         period,
         kind,
         status: returnStatus,
@@ -180,6 +244,8 @@ export default function GstReturns() {
         arn,
       });
       toast.success(returnStatus === 'filed' ? `${RETURN_LABEL[kind]} ARN saved` : `${RETURN_LABEL[kind]} set to Pending`);
+      if (result.autoBill?.saleNo) toast.success(`Filing fee added to sale ${result.autoBill.saleNo}`);
+      if (result.autoBill?.needsReview) toast.error('ARN saved. Review the filing fee in Needs Billing.');
       load();
       return true;
     } catch (err) {
@@ -233,6 +299,7 @@ export default function GstReturns() {
             { key: 'all', label: 'All' },
             { key: 'pending', label: 'Pending' },
             { key: 'filed', label: 'Done' },
+            ...(showBilling ? [{ key: 'billing', label: 'Needs Billing' }] : []),
           ]}
         />
         <SearchSelect
@@ -326,6 +393,7 @@ export default function GstReturns() {
                       <WorkCell row={r} />
                     </div>
                   )}
+                  {showBilling && <div className="mt-3"><BillingCell row={r} onBill={openBilling} /></div>}
                   <div className="mt-3 flex justify-end empty:hidden"><CustomerWhatsApp customer={r.customer} /></div>
                 </div>
               ))}
@@ -342,6 +410,7 @@ export default function GstReturns() {
                     <th className="px-3 py-2.5 font-medium">GSTR-3B</th>
                     <th className="px-3 py-2.5 font-medium">All steps</th>
                     <th className="px-5 py-2.5 font-medium">Members</th>
+                    {showBilling && <th className="px-3 py-2.5 font-medium">Billing</th>}
                     <th scope="col" className="px-5 py-2.5 text-right font-medium">WhatsApp</th>
                   </tr>
                 </thead>
@@ -397,6 +466,7 @@ export default function GstReturns() {
                       <td className="px-5 py-3 text-xs text-zinc-600">
                         {r.members.length ? r.members.map((m) => m.name).join(', ') : <span className="text-zinc-400">—</span>}
                       </td>
+                      {showBilling && <td className="px-3 py-3"><BillingCell row={r} onBill={openBilling} /></td>}
                       <td className="px-5 py-3 text-right"><CustomerWhatsApp customer={r.customer} /></td>
                     </tr>
                   ))}
@@ -407,6 +477,7 @@ export default function GstReturns() {
         )}
       </Card>
 
+      {billingRow && <FilingFeeDialog row={billingRow} onClose={() => setBillingRow(null)} onSaved={load} />}
       {dateModal && (
         <Modal
           open={true}

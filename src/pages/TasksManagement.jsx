@@ -22,6 +22,7 @@ import BulkTaskDialog from '../components/tasks/BulkTaskDialog';
 import PendingReasonsModal from '../components/tasks/PendingReasonsModal';
 
 const TABS = [
+  { key: 'All', label: 'All Tasks' },
   { key: 'Personal', label: 'My Tasks' },
   { key: 'Superadmin', label: 'Superadmin Tasks' },
   { key: 'Admin', label: 'Admin Tasks' },
@@ -30,8 +31,10 @@ const TABS = [
 const TAB_KEY = 'tasks-tab';
 
 export default function TasksManagement() {
-  const { user, can } = useAuth();
-  const [tab, setTab] = useState(() => (TABS.some((t) => t.key === localStorage.getItem(TAB_KEY)) ? localStorage.getItem(TAB_KEY) : 'Personal'));
+  const { user, can, isSuperAdmin } = useAuth();
+  const canEdit = isSuperAdmin || user.role === 'admin';
+  const tabs = isSuperAdmin ? TABS : TABS.filter(({ key }) => key !== 'Superadmin' && key !== 'Admin');
+  const [tab, setTab] = useState(() => (tabs.some((t) => t.key === localStorage.getItem(TAB_KEY)) ? localStorage.getItem(TAB_KEY) : 'All'));
   const [saUser, setSaUser] = useState('');
   const [members, setMembers] = useState([]);
   const [customers, setCustomers] = useState([]);
@@ -87,7 +90,8 @@ export default function TasksManagement() {
   };
 
   const scope = useMemo(() => {
-    const p = tab === 'Personal' ? { assignedTo: user._id } : { type: tab === 'Superadmin' ? 'Personal' : tab };
+    const p = tab === 'Personal' ? { assignedTo: user._id } : {};
+    if (tab === 'Team' || tab === 'Admin') p.assigneeRole = tab.toLowerCase();
     if (tab === 'Superadmin') p.assignedTo = saUser || 'none';
     if ((tab === 'Team' || tab === 'Admin') && assignee !== 'all') p.assignedTo = assignee;
     if (client !== 'all') p.client = client;
@@ -141,14 +145,14 @@ export default function TasksManagement() {
   const clearFilters = () => { setText(''); setStatus('all'); setClient('all'); setAssignee('all'); setRange({ from: today, to: today }); setCalMonth(today); };
 
   const assigneeOptions = members.filter((m) => (tab === 'Team' ? m.role === 'team' : m.role === 'admin'));
-  const tabLabel = tab === 'Superadmin' ? 'Partner' : tab === 'Personal' ? 'Personal' : tab;
+  const tabLabel = tab === 'Superadmin' ? 'Partner' : tab === 'All' ? '' : tab;
 
   // --- actions ---
   const save = async (data) => {
     try {
       const payload = { ...data };
       if (tab === 'Personal' && !dialog?.task) payload.assignedTo = user._id;
-      if (tab === 'Superadmin') { payload.type = 'Personal'; payload.assignedTo = saUser; }
+      if (tab === 'Superadmin' && !dialog?.task) { payload.type = 'Personal'; payload.assignedTo = saUser; }
       if (dialog?.task) {
         await api.put(`/tasks/${dialog.task._id}`, payload);
         toast.success('Task updated successfully');
@@ -218,14 +222,14 @@ export default function TasksManagement() {
 
   const allChecked = shown.length > 0 && selected.length === shown.length;
   const toggleRow = (id) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
-  const dialogType = dialog?.task ? dialog.task.type : tab === 'Superadmin' ? 'Personal' : tab;
+  const dialogType = dialog?.task?.type || (tab === 'Superadmin' || tab === 'All' ? 'Personal' : tab);
 
   return (
     <div className="grid min-w-0 grid-cols-1 gap-6 xl:grid-cols-[1fr_300px]">
       <div className="min-w-0">
         {/* Tabs */}
         <div className="mb-3 grid grid-cols-2 gap-1 rounded-xl bg-zinc-100 p-1 sm:grid-cols-4">
-          {TABS.map((t) => (
+          {tabs.map((t) => (
             <button key={t.key} onClick={() => switchTab(t.key)} className={`rounded-lg px-3 py-2 text-sm font-medium transition-all ${tab === t.key ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-500 hover:text-zinc-900'}`}>
               {t.label}
             </button>
@@ -256,7 +260,7 @@ export default function TasksManagement() {
             <>
               <Button variant="secondary" className="h-10 hidden md:inline-flex" onClick={() => setBulkOpen(true)}>Bulk Add</Button>
               <Button icon={Plus} className="h-10" onClick={() => setDialog({})} disabled={blocked}>
-                <span className="hidden sm:inline">Add {tabLabel} Task</span><span className="sm:hidden">Add</span>
+                <span className="hidden sm:inline">Add {tabLabel ? `${tabLabel} ` : ''}Task</span><span className="sm:hidden">Add</span>
               </Button>
             </>
           )}
@@ -281,7 +285,7 @@ export default function TasksManagement() {
           )}
           <SearchSelect options={customers.map((c) => ({ value: c._id, label: c.businessName }))} value={client} onChange={setClient} allLabel="All Customers" placeholder="Search customer..." />
           {hasFilters && <Button variant="ghost" size="sm" icon={FilterX} onClick={clearFilters} className="!text-red-600">Clear</Button>}
-          {can('tasks', 'edit') && (
+          {canEdit && (
             <Button variant="secondary" icon={CheckCheck} disabled={!unfinishedIds.length || text !== search} loading={markingAll} onClick={() => setMarkAllOpen(true)}>
               Mark All Done
             </Button>
@@ -293,7 +297,7 @@ export default function TasksManagement() {
           <div className="sticky top-0 z-20 mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-zinc-900 px-4 py-2.5 text-white shadow-lg animate-pop-in">
             <div className="flex items-center gap-2 text-sm"><span className="rounded-full bg-white/20 px-2.5 py-0.5 font-semibold">{selected.length}</span> selected</div>
             <div className="flex items-center gap-2">
-              {can('tasks', 'edit') && (
+              {canEdit && (
                 <>
                   <StatusSelect value="" placeholder="Change Status" onChange={(v) => bulkUpdate({ status: v })} className="w-40 [&>button]:border-white/20 [&>button]:bg-white/10 [&>button]:text-white" />
                   <Popover align="right" panelClassName="w-64 p-3" trigger={({ toggle }) => (
@@ -367,18 +371,18 @@ export default function TasksManagement() {
                             </div>
                           </div>
                           <div className="mt-3 flex items-center gap-1">
-                            <StatusSelect value={t.status} onChange={(v) => changeStatus(t, v)} disabled={!can('tasks', 'edit') && t.assignedTo?._id !== user._id} className="min-w-0 flex-1" />
+                            <StatusSelect value={t.status} onChange={(v) => changeStatus(t, v)} disabled={!canEdit && t.assignedTo?._id !== user._id} className="min-w-0 flex-1" />
                             <button title="View Task" onClick={() => setViewId(t._id)} className="rounded-md p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900"><Eye className="h-4 w-4" /></button>
                             {t.pendingReasons?.length > 0 && (
                               <button title="View Pending Reasons" onClick={() => setReasonsTask(t)} className="rounded-md p-1.5 text-rose-500 hover:bg-rose-50"><AlertTriangle className="h-4 w-4 fill-rose-500 text-rose-100" /></button>
                             )}
-                            {(can('tasks', 'edit') || can('tasks', 'delete')) && (
+                            {(canEdit || can('tasks', 'delete')) && (
                               <Popover align="right" panelClassName="w-36" trigger={({ toggle }) => (
                                 <button onClick={toggle} className="rounded-md p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900"><MoreHorizontal className="h-4 w-4" /></button>
                               )}>
                                 {({ close }) => (
                                   <>
-                                    {can('tasks', 'edit') && <button onClick={() => { setDialog({ task: t }); close(); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-sm text-zinc-700 hover:bg-zinc-100"><Pencil className="h-3.5 w-3.5" /> Edit Task</button>}
+                                    {canEdit && <button onClick={() => { setDialog({ task: t }); close(); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-sm text-zinc-700 hover:bg-zinc-100"><Pencil className="h-3.5 w-3.5" /> Edit Task</button>}
                                     {can('tasks', 'delete') && <button onClick={() => { setDeleting(t); close(); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-sm text-red-600 hover:bg-red-50"><Trash className="h-3.5 w-3.5" /> Delete</button>}
                                   </>
                                 )}
@@ -451,20 +455,20 @@ export default function TasksManagement() {
                     </td>
                     <td className="px-3 py-3 font-medium capitalize text-zinc-600">{t.assignedTo?.name || 'Unknown'}</td>
                     <td className="whitespace-nowrap px-3 py-3 text-zinc-500">{shortDay(t.dueDate)}</td>
-                    <td className="px-3 py-3"><StatusSelect value={t.status} onChange={(v) => changeStatus(t, v)} disabled={!can('tasks', 'edit') && t.assignedTo?._id !== user._id} /></td>
+                    <td className="px-3 py-3"><StatusSelect value={t.status} onChange={(v) => changeStatus(t, v)} disabled={!canEdit && t.assignedTo?._id !== user._id} /></td>
                     <td className="px-3 py-3">
                       <div className="flex items-center justify-end gap-0.5">
                         <button title="View Task" onClick={() => setViewId(t._id)} className="rounded-md p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900"><Eye className="h-4 w-4" /></button>
                         {t.pendingReasons?.length > 0 && (
                           <button title="View Pending Reasons" onClick={() => setReasonsTask(t)} className="rounded-md p-1.5 text-rose-500 hover:bg-rose-50"><AlertTriangle className="h-4 w-4 fill-rose-500 text-rose-100" /></button>
                         )}
-                        {(can('tasks', 'edit') || can('tasks', 'delete')) && (
+                        {(canEdit || can('tasks', 'delete')) && (
                           <Popover align="right" panelClassName="w-36" trigger={({ toggle }) => (
                             <button onClick={toggle} className="rounded-md p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900"><MoreHorizontal className="h-4 w-4" /></button>
                           )}>
                             {({ close }) => (
                               <>
-                                {can('tasks', 'edit') && <button onClick={() => { setDialog({ task: t }); close(); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-sm text-zinc-700 hover:bg-zinc-100"><Pencil className="h-3.5 w-3.5" /> Edit Task</button>}
+                                {canEdit && <button onClick={() => { setDialog({ task: t }); close(); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-sm text-zinc-700 hover:bg-zinc-100"><Pencil className="h-3.5 w-3.5" /> Edit Task</button>}
                                 {can('tasks', 'delete') && <button onClick={() => { setDeleting(t); close(); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-sm text-red-600 hover:bg-red-50"><Trash className="h-3.5 w-3.5" /> Delete</button>}
                               </>
                             )}
@@ -503,7 +507,7 @@ export default function TasksManagement() {
         onSubmit={save}
         initialData={dialog?.task}
         type={dialogType}
-        members={members}
+        members={isSuperAdmin ? members : members.filter((member) => member.role === 'team' || member._id === user._id)}
         customers={customers}
         defaultAssignee={tab === 'Team' || tab === 'Admin' ? (assignee !== 'all' ? assignee : '') : ''}
         defaultDueDate={range.from >= today ? range.from : today}
@@ -511,7 +515,7 @@ export default function TasksManagement() {
       />
       <ViewTaskDialog taskId={viewId} onClose={() => setViewId(null)} onChanged={loadTasks} />
       <PendingReasonsModal task={reasonsTask} onClose={() => setReasonsTask(null)} />
-      <BulkTaskDialog open={bulkOpen} onClose={() => setBulkOpen(false)} onDone={reload} members={members} customers={customers} />
+      <BulkTaskDialog open={bulkOpen} onClose={() => setBulkOpen(false)} onDone={reload} members={isSuperAdmin ? members : members.filter((member) => member.role === 'team' || member._id === user._id)} customers={customers} />
       <ConfirmDialog
         open={markAllOpen}
         onClose={() => { if (!markingAll) setMarkAllOpen(false); }}

@@ -37,12 +37,19 @@ function GstCell({ g }) {
 }
 
 function FilingDialog({ open, filing, existing, onClose, onSaved }) {
+  const { can } = useAuth();
+  const canSetFee = can('sales', 'create');
   const [customers, setCustomers] = useState([]);
   const [f, setF] = useState({});
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     if (!open) return;
-    setF(filing ? { returnType: filing.returnType, notes: filing.notes || '' } : { customer: 'all', gstNumber: '', returnType: 'Monthly', startedOn: localToday(), notes: '' });
+    setF(filing ? {
+      returnType: filing.returnType,
+      notes: filing.notes || '',
+      monthlyFilingFee: filing.monthlyFilingFee ?? '',
+      autoBillMonthly: Boolean(filing.autoBillMonthly),
+    } : { customer: 'all', gstNumber: '', returnType: 'Monthly', startedOn: localToday(), notes: '', monthlyFilingFee: '', autoBillMonthly: false });
     if (!filing) api.get('/customers/options').then((r) => setCustomers(r.data.data));
   }, [open, filing]);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -52,7 +59,9 @@ function FilingDialog({ open, filing, existing, onClose, onSaved }) {
     if (!filing && f.customer === 'all') return toast.error('Select a customer');
     setSaving(true);
     try {
-      const { data } = filing ? await api.put(`/gst-filing/${filing._id}`, f) : await api.post('/gst-filing', f);
+      const { monthlyFilingFee, autoBillMonthly, ...details } = f;
+      const payload = canSetFee && f.returnType === 'Monthly' ? { ...details, monthlyFilingFee, autoBillMonthly } : details;
+      const { data } = filing ? await api.put(`/gst-filing/${filing._id}`, payload) : await api.post('/gst-filing', payload);
       toast.success(data.message);
       onSaved(); onClose();
     } catch (err) {
@@ -94,6 +103,21 @@ function FilingDialog({ open, filing, existing, onClose, onSaved }) {
           <Field label="Return type"><Select value={f.returnType} onChange={set('returnType')}>{RETURN_TYPES.map((t) => <option key={t}>{t}</option>)}</Select></Field>
           {!filing && <Field label="Filing from"><Input type="date" value={f.startedOn} onChange={set('startedOn')} /></Field>}
         </div>
+        {canSetFee && f.returnType === 'Monthly' && (
+          <div className="space-y-3 rounded-lg border border-zinc-200 p-3">
+            <Field label="Monthly filing fee (₹)" hint="Applies to this GST registration.">
+              <Input type="number" min="0.01" step="0.01" value={f.monthlyFilingFee ?? ''} onChange={(e) => {
+                const value = e.target.value;
+                setF((current) => ({ ...current, monthlyFilingFee: value, autoBillMonthly: Boolean(Number(value) > 0 && current.autoBillMonthly) }));
+              }} />
+            </Field>
+            <label className="flex items-start gap-2 text-sm text-zinc-700">
+              <input type="checkbox" className="mt-0.5 h-4 w-4 accent-zinc-900" disabled={!(Number(f.monthlyFilingFee) > 0)}
+                checked={Boolean(f.autoBillMonthly)} onChange={(e) => setF({ ...f, autoBillMonthly: e.target.checked })} />
+              Create a sale automatically when both ARNs are saved for a filing month
+            </label>
+          </div>
+        )}
         <Field label="Notes"><Textarea rows={2} value={f.notes} onChange={set('notes')} placeholder="Special instructions… (save the portal password with the 🔑 button, not here)" /></Field>
       </form>
     </Modal>

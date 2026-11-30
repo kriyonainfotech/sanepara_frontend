@@ -3,7 +3,7 @@ import { Check, ChevronsUpDown, Plus, Search } from 'lucide-react';
 import Popover from '../ui/Popover';
 
 // Searchable single-select, e.g. the customer filter.
-export default function SearchSelect({ options, value, onChange, addLabel, onAdd, allLabel = 'All', placeholder = 'Search…', className = '', width = 'w-48' }) {
+export default function SearchSelect({ options, value, onChange, addLabel, onAdd, allLabel = 'All', placeholder = 'Search…', className = '', width = 'w-48', disabled = false }) {
   const [q, setQ] = useState('');
   const selected = options.find((o) => o.value === value);
   const shown = options.filter((o) => o.label.toLowerCase().includes(q.trim().toLowerCase()));
@@ -12,8 +12,8 @@ export default function SearchSelect({ options, value, onChange, addLabel, onAdd
     <Popover
       className={className}
       panelClassName="w-72 p-2"
-      trigger={({ toggle }) => (
-        <button type="button" onClick={toggle} className={`flex h-9 items-center justify-between gap-2 rounded-lg border border-zinc-200 bg-white px-3 text-sm text-zinc-700 hover:border-zinc-300 ${width}`}>
+      trigger={({ open, toggle }) => (
+        <button type="button" disabled={disabled} aria-expanded={open} onClick={toggle} className={`flex h-9 items-center justify-between gap-2 rounded-lg border border-zinc-200 bg-white px-3 text-sm text-zinc-700 hover:border-zinc-300 disabled:cursor-not-allowed disabled:bg-zinc-50 disabled:text-zinc-400 ${width}`}>
           <span className="truncate">{selected?.label || allLabel}</span>
           <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
         </button>

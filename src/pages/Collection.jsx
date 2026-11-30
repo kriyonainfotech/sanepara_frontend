@@ -3,14 +3,16 @@ import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { Banknote, FileSpreadsheet, Gauge, IndianRupee, Landmark, PiggyBank, Plus, Receipt, Search, Settings2, Target, Trash2, Wallet } from 'lucide-react';
 import { api, errorMessage } from '../lib/api';
+import useQuickAdd from '../lib/useQuickAdd';
 import { useAuth } from '../context/AuthContext';
-import { formatMoney, localToday, monthLabel, shortDay } from '../lib/format';
+import { formatMoney, localToday, monthEndKey, monthLabel, shortDay } from '../lib/format';
 import PageHeader from '../components/PageHeader';
 import StatCard from '../components/StatCard';
 import Card from '../components/ui/Card';
 import Button from '../components/ui/Button';
 import Modal from '../components/ui/Modal';
 import Spinner from '../components/ui/Spinner';
+import Tabs from '../components/ui/Tabs';
 import { Field, Input, Textarea } from '../components/ui/Field';
 import CollectDialog from '../components/sales/CollectDialog';
 import RecordPaymentModal from '../components/sales/RecordPaymentModal';
@@ -140,16 +142,17 @@ function DayPaymentsDialog({ date, onClose }) {
           <div className="divide-y divide-zinc-100 rounded-xl border border-zinc-200">
             {groups.map((g, i) => {
               const c = g.first.customer;
+              const multipleCustomers = g.list.some((p) => p.customer?._id !== c?._id);
               return (
                 <div key={g.receipt || i} className="px-4 py-3">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      {c ? (can('customers', 'view')
+                      {multipleCustomers ? <span className="text-sm font-semibold">Multiple customers</span> : c ? (can('customers', 'view')
                         ? <Link to={`/customers/${c._id}`} className="truncate text-sm font-semibold hover:underline">{c.businessName}</Link>
                         : <span className="truncate text-sm font-semibold">{c.businessName}</span>)
                         : <span className="text-sm text-zinc-400">Deleted customer</span>}
                       <div className="truncate text-xs text-zinc-500">
-                        {[c?.contactPerson, c?.phone, g.first.mode, g.first.bank?.name, g.first.reference, g.receipt && `Receipt ${g.receipt}`, g.first.receivedBy && `by ${g.first.receivedBy.name}`].filter(Boolean).join(' · ')}
+                        {[!multipleCustomers && c?.contactPerson, !multipleCustomers && c?.phone, g.first.mode, g.first.bank?.name, g.first.reference, g.receipt && `Receipt ${g.receipt}`, g.first.receivedBy && `by ${g.first.receivedBy.name}`].filter(Boolean).join(' · ')}
                       </div>
                     </div>
                     <div className="shrink-0 text-right text-sm font-semibold tabular-nums">{formatMoney(g.amount)}</div>
@@ -161,6 +164,7 @@ function DayPaymentsDialog({ date, onClose }) {
                           <div className="truncate font-medium text-zinc-800">
                             {p.sale ? <>{p.sale.saleNo} · {p.sale.title}</> : 'Deleted sale'}
                           </div>
+                          {multipleCustomers && <div className="truncate text-zinc-600">{p.customer?.businessName || 'Deleted customer'}</div>}
                           {p.sale?.gstNumber && <div className="truncate text-blue-700">{[p.sale.firmName, p.sale.ownerName].filter(Boolean).join(' · ')} · <span className="font-mono">{p.sale.gstNumber}</span></div>}
                           {p.sale && <div className="truncate text-violet-700">Source: {p.sale.b2bPartner ? <>{p.sale.b2bPartner.name} <span className="text-violet-500">(B2B partner)</span></> : p.sale.referredBy || 'Self'}</div>}
                           {p.note && <div className="truncate text-zinc-400">{p.note}</div>}
@@ -239,10 +243,12 @@ export default function Collection() {
   // Same rule as the payments API: Sales → Record payments (or Edit), plus View to list sales.
   const canCollect = can('sales', 'view') && (can('sales', 'collect') || can('sales', 'edit'));
   const [month, setMonth] = useState(localToday().slice(0, 7));
+  const [view, setView] = useState('daily');
+  const [summaryDate, setSummaryDate] = useState('');
   const [data, setData] = useState(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [goalsOpen, setGoalsOpen] = useState(false);
-  const [picking, setPicking] = useState(false);
+  const [picking, setPicking] = useQuickAdd(canCollect);
   const [collectSale, setCollectSale] = useState(null);
   const [importOpen, setImportOpen] = useState(false);
   const [dayOpen, setDayOpen] = useState(null);
@@ -255,49 +261,86 @@ export default function Collection() {
   const heads = data?.settings.heads || [];
   // Each day's expense limit is net business minus saving; spending more is allowed, only flagged.
   const todayRow = data?.days.find((d) => d.date === localToday());
+  const selectedDay = summaryDate && data?.days.find((d) => d.date === summaryDate);
+  const summary = selectedDay || t;
+  const expenseLimit = selectedDay || todayRow || t;
   const overDays = t?.overDays || 0;
 
   return (
     <div>
-      <PageHeader title="Collection" description="Date-wise collection, government fee and net business — net business split into reserves (saving). What is left after saving is that day's expense limit. Click a day's collection to see who paid."
+      <PageHeader title="Collection" description="Click a day's collection amount to see who paid."
         actions={<>
-          <div className="w-44"><Input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} /></div>
+          <div className="w-44"><Input type="month" value={month} onChange={(e) => {
+            if (e.target.value) {
+              setMonth(e.target.value);
+              setSummaryDate('');
+            }
+          }} /></div>
           {canManage && <Button variant="secondary" icon={Target} onClick={() => setGoalsOpen(true)}>Goals</Button>}
           {canManage && <Button variant="secondary" icon={Settings2} onClick={() => setSettingsOpen(true)}>Settings</Button>}
           {canCollect && can('sales', 'create') && <Button variant="secondary" icon={FileSpreadsheet} onClick={() => setImportOpen(true)}>Import Excel</Button>}
           {canCollect && <Button icon={IndianRupee} onClick={() => setPicking(true)}>Record Payment</Button>}
         </>} />
+      <Tabs className="mb-4" value={view} onChange={setView} items={[
+        { key: 'daily', label: 'Date-wise Collection' },
+        { key: 'summary', label: 'Monthly Summary' },
+      ]} />
       {!data ? <Spinner /> : (
         <>
+          {view === 'summary' ? (
+            <>
+          <div className="mb-4 flex flex-wrap items-end gap-2">
+            <Field label="Summary date" className="w-44">
+              <Input type="date" value={summaryDate} min={month + '-01'} max={monthEndKey(month + '-01')} onChange={(e) => setSummaryDate(e.target.value)} />
+            </Field>
+            {summaryDate && <Button variant="secondary" onClick={() => setSummaryDate('')}>Show full month</Button>}
+          </div>
+          {summaryDate && !selectedDay ? (
+            <Card className="p-5 text-sm text-zinc-500">No activity for this date.</Card>
+          ) : (
+            <>
           <div className="mb-4 grid gap-4 md:grid-cols-2">
-            <GoalCard label="Sales this month" actual={data.goals.sales} goal={data.goals.salesGoal} onSet={canManage ? () => setGoalsOpen(true) : null} />
-            <GoalCard label="Collection this month" actual={data.goals.collection} goal={data.goals.collectionGoal} onSet={canManage ? () => setGoalsOpen(true) : null} />
+            {selectedDay ? (
+              <>
+                <StatCard label="Sales for the selected date" value={formatMoney(selectedDay.sales)} />
+                <StatCard label="Collection for the selected date" value={formatMoney(selectedDay.collection)} />
+              </>
+            ) : (
+              <>
+                <GoalCard label="Sales this month" actual={data.goals.sales} goal={data.goals.salesGoal} onSet={canManage ? () => setGoalsOpen(true) : null} />
+                <GoalCard label="Collection this month" actual={data.goals.collection} goal={data.goals.collectionGoal} onSet={canManage ? () => setGoalsOpen(true) : null} />
+              </>
+            )}
           </div>
           <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-            <StatCard label="Collection" value={formatMoney(t.collection)} icon={Banknote} tone="zinc" sub="Received on sales" />
-            <StatCard label="Government fee" value={formatMoney(t.govt)} icon={Landmark} tone="violet" sub="Passed on to govt" />
-            <StatCard label="Net business" value={formatMoney(t.net)} icon={Wallet} tone="blue" sub="Collection − govt fee" />
-            <StatCard label="Total saving" value={formatMoney(t.saving)} icon={PiggyBank} tone="green" sub={`${heads.reduce((a, h) => a + Number(h.percent || 0), 0)}% into reserves`} />
+            <StatCard label="Collection" value={formatMoney(summary.collection)} icon={Banknote} tone="zinc" sub="Received on sales" />
+            <StatCard label="Government fee" value={formatMoney(summary.govt)} icon={Landmark} tone="violet" sub="Passed on to govt" />
+            <StatCard label="Net business" value={formatMoney(summary.net)} icon={Wallet} tone="blue" sub="Collection − govt fee" />
+            <StatCard label="Total saving" value={formatMoney(summary.saving)} icon={PiggyBank} tone="green" sub={`${heads.reduce((a, h) => a + Number(h.percent || 0), 0)}% into reserves`} />
             <StatCard
-              label={todayRow ? "Today's expense limit" : 'Expense limit'}
-              value={formatMoney(todayRow ? todayRow.limit : t.limit)}
+              label={!selectedDay && todayRow ? "Today's expense limit" : 'Expense limit'}
+              value={formatMoney(expenseLimit.limit)}
               icon={Gauge}
-              tone={(todayRow ? todayRow.remaining : t.remaining) < 0 ? 'rose' : 'zinc'}
-              valueClass={(todayRow ? todayRow.remaining : t.remaining) < 0 ? 'text-rose-600' : ''}
-              sub={(({ remaining }) => (remaining < 0 ? `${formatMoney(-remaining)} over` : `${formatMoney(remaining)} left`))(todayRow || t)}
+              tone={expenseLimit.remaining < 0 ? 'rose' : 'zinc'}
+              valueClass={expenseLimit.remaining < 0 ? 'text-rose-600' : ''}
+              sub={expenseLimit.remaining < 0 ? `${formatMoney(-expenseLimit.remaining)} over` : `${formatMoney(expenseLimit.remaining)} left`}
             />
-            <StatCard label="Expenses" value={formatMoney(t.expense)} icon={Receipt} tone="rose" sub={todayRow ? `Today ${formatMoney(todayRow.expense)} spent` : 'This month'} />
+            <StatCard label="Expenses" value={formatMoney(summary.expense)} icon={Receipt} tone="rose" sub={selectedDay ? 'Selected date' : todayRow ? `Today ${formatMoney(todayRow.expense)} spent` : 'This month'} />
           </div>
           {heads.length > 0 && (
             <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-6">
               {heads.map((h, i) => (
                 <Card key={i} className="px-4 py-3">
                   <div className="text-xs text-zinc-500">{h.name} <span className="text-zinc-400">· {h.percent}%</span></div>
-                  <div className="mt-0.5 font-semibold tabular-nums">{formatMoney(t.heads[i])}</div>
+                  <div className="mt-0.5 font-semibold tabular-nums">{formatMoney(summary.heads[i])}</div>
                 </Card>
               ))}
             </div>
           )}
+            </>
+          )}
+            </>
+          ) : (
           <Card className="overflow-hidden">
             <div className="flex items-center justify-between border-b border-zinc-100 bg-zinc-50/60 px-5 py-3">
               <span className="text-sm font-semibold">Day-wise — {monthLabel(month + '-01')}</span>
@@ -377,6 +420,7 @@ export default function Collection() {
               </table>
             </div>
           </Card>
+          )}
         </>
       )}
       <SettingsDialog open={settingsOpen} settings={data?.settings} onClose={() => setSettingsOpen(false)} onSaved={load} />

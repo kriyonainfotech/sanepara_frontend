@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
-import { Banknote, FileText, Printer, Search, Wallet } from 'lucide-react';
+import { Banknote, FileText, Plus, Printer, Search, Wallet } from 'lucide-react';
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { formatMoney, localToday, longDay, shortDay } from '../lib/format';
@@ -15,6 +15,7 @@ import Spinner from '../components/ui/Spinner';
 import EmptyState from '../components/ui/EmptyState';
 import ConfirmDialog from '../components/ui/ConfirmDialog';
 import UpiQr from '../components/UpiQr';
+import SaleDialog from '../components/sales/SaleDialog';
 import { Field, Input } from '../components/ui/Field';
 
 // Opens the invoice alone in a new window with the app's styles and prints it.
@@ -174,6 +175,9 @@ export default function Invoices() {
   const [q, setQ] = useState('');
   const [data, setData] = useState(null);
   const [viewing, setViewing] = useState(null);
+  const [creating, setCreating] = useState(false);
+  const [openingInvoice, setOpeningInvoice] = useState(false);
+  const canCreateInvoice = can('sales', 'create') && can('invoices', 'create');
   const [selected, setSelected] = useState([]);
   const [confirmCombine, setConfirmCombine] = useState(false);
   const [combining, setCombining] = useState(false);
@@ -181,6 +185,19 @@ export default function Invoices() {
   useEffect(() => { const t = setTimeout(() => setQ(search), 300); return () => clearTimeout(t); }, [search]);
   const load = useCallback(() => api.get('/invoices', { params: { ...(month && { month }), ...(q && { search: q }) } }).then((r) => setData(r.data)), [month, q]);
   useEffect(() => { setSelected([]); setData(null); load(); }, [load]);
+
+  const openCreatedInvoice = async (sale) => {
+    setOpeningInvoice(true);
+    try {
+      const { data: result } = await api.get(`/invoices/by-sale/${sale._id}`);
+      setViewing(result.id);
+      await load();
+    } catch (err) {
+      toast.error(`Sale saved. ${errorMessage(err)}`);
+    } finally {
+      setOpeningInvoice(false);
+    }
+  };
 
   const combine = async () => {
     setCombining(true);
@@ -212,7 +229,10 @@ export default function Invoices() {
   return (
     <div>
       <PageHeader title="Invoices" description="Sales for the same customer, GSTIN and date share one invoice. Open an invoice to print or save it as PDF."
-        actions={<div className="w-44"><Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></div>} />
+        actions={<>
+          <div className="w-44"><Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></div>
+          {canCreateInvoice && <Button icon={Plus} loading={openingInvoice} onClick={() => setCreating(true)}>Create Invoice</Button>}
+        </>} />
       {s && (
         <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
           <StatCard label="Invoices" value={s.count} icon={FileText} />
@@ -275,6 +295,7 @@ export default function Invoices() {
           </>
         )}
       </Card>
+      {creating && canCreateInvoice && <SaleDialog open invoiceMode onClose={() => setCreating(false)} onSaved={openCreatedInvoice} />}
       <InvoiceView invoiceId={viewing} onClose={() => setViewing(null)} onChanged={load} />
       <ConfirmDialog open={confirmCombine} onClose={() => { if (!combining) setConfirmCombine(false); }}
         onConfirm={combine} loading={combining} danger={false} title="Combine invoices?"

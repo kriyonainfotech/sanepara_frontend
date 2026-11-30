@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
-import { Building2, Check, Circle, Eye, Layers, Phone, User, Mail, MapPin, Receipt } from 'lucide-react';
+import { Building2, Check, ChevronRight, Circle, Eye, Layers, Phone, User, Mail, MapPin, Receipt } from 'lucide-react';
 import { api, errorMessage } from '../lib/api';
+import { useAuth } from '../context/AuthContext';
 import { localToday, longDay, shortDay } from '../lib/format';
 import { DONE_COLOR, FUTURE_PENDING_COLOR, OVERDUE_COLOR, TODAY_COLOR, formatTime, groupByBunch, hexToRgba, isDailyTask, isDone, isOtherTask, paletteStyle, sortTasks, statusColor } from '../lib/taskConfig';
 import SupportTaskBadge from '../components/tasks/SupportTaskBadge';
@@ -12,6 +13,7 @@ import Spinner from '../components/ui/Spinner';
 import { Textarea } from '../components/ui/Field';
 import TeamTaskCalendar from '../components/tasks/TeamTaskCalendar';
 import ViewTaskDialog from '../components/tasks/ViewTaskDialog';
+import TaskHandoverDialog from '../components/tasks/TaskHandoverDialog';
 
 const TABS = [
   { id: 'all', label: 'All Tasks', match: (t) => !isDailyTask(t) && !isOtherTask(t) },
@@ -74,7 +76,26 @@ function ContactModal({ client, onClose }) {
   );
 }
 
+function TaskGroupHeader({ entry, expanded, onToggle, onContact }) {
+  const total = entry.tasks.length;
+  const done = entry.tasks.filter((task) => isDone(task.status)).length;
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <button type="button" aria-expanded={expanded} onClick={onToggle}
+        className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left hover:text-zinc-600 focus-visible:outline-2 focus-visible:outline-offset-2">
+        <ChevronRight className={`h-4 w-4 shrink-0 transition-transform ${expanded ? 'rotate-90' : ''}`} aria-hidden="true" />
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-zinc-900 text-white"><Layers className="h-3.5 w-3.5" /></span>
+        <span className="font-semibold">{entry.name}</span>
+        <span className="shrink-0 text-xs text-zinc-500">{total} {total === 1 ? 'task' : 'tasks'}</span>
+      </button>
+      {entry.client && <button type="button" onClick={onContact} className="rounded-full bg-white px-2.5 py-0.5 text-xs font-medium text-zinc-700 ring-1 ring-zinc-200 hover:bg-zinc-100">{entry.customer}</button>}
+      <Progress done={done} total={total} className="w-full sm:w-44" />
+    </div>
+  );
+}
+
 export default function MyTasks() {
+  const { user } = useAuth();
   const [tasks, setTasks] = useState(null);
   const [today, setToday] = useState(localToday());
   const [selected, setSelected] = useState(localToday());
@@ -85,6 +106,9 @@ export default function MyTasks() {
   const [saving, setSaving] = useState(false);
   const [viewId, setViewId] = useState(null);
   const [contact, setContact] = useState(null);
+  const [handoverOpen, setHandoverOpen] = useState(false);
+  const [expandedGroups, setExpandedGroups] = useState({});
+  const toggleGroup = (key) => setExpandedGroups((groups) => ({ ...groups, [key]: !groups[key] }));
 
   const load = useCallback(() => api.get('/tasks/mine').then((r) => { setTasks(r.data.data); setToday(r.data.today); }), []);
   useEffect(() => { load(); }, [load]);
@@ -127,6 +151,11 @@ export default function MyTasks() {
           {selected !== today && (
             <button onClick={() => { setSelected(today); setMonth(today); }} className="mt-2 text-xs font-bold uppercase tracking-wider text-zinc-900 hover:opacity-70">Reset to Today</button>
           )}
+          {all.some((task) => !isDone(task.status)) && (
+            <div className="mt-3">
+              <Button variant="secondary" onClick={() => setHandoverOpen(true)}>Hand over tasks</Button>
+            </div>
+          )}
         </div>
         <div className="w-full xl:max-w-3xl"><Stats tasks={proper.filter((t) => !selected || t.dueDate === selected)} today={today} /></div>
       </div>
@@ -149,18 +178,14 @@ export default function MyTasks() {
           ) : (
             <div className="space-y-4">
               {(() => { let n = 0; return groupByBunch(rows).map((entry) => {
-                const list = entry.type === 'bunch' ? entry.tasks : [entry.task];
+                const inGroup = entry.type === 'bunch';
+                const expanded = Boolean(expandedGroups[entry.key]);
+                const list = inGroup ? (expanded ? entry.tasks : []) : [entry.task];
                 return (
                   <div key={entry.type === 'bunch' ? entry.key : entry.task._id} className="space-y-2">
                     {entry.type === 'bunch' && (
                       <div className="rounded-xl bg-zinc-50 px-4 py-3 ring-1 ring-zinc-200">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-zinc-900 text-white"><Layers className="h-3.5 w-3.5" /></span>
-                          <span className="font-semibold text-zinc-900">{entry.name}</span>
-                          {entry.client && <button onClick={() => setContact(entry.client)} className="rounded-full bg-white px-2.5 py-0.5 text-xs font-medium text-zinc-700 ring-1 ring-zinc-200 hover:bg-zinc-100">{entry.customer}</button>}
-                          <span className="text-xs text-zinc-500">{entry.tasks.length} tasks</span>
-                        </div>
-                        <Progress done={entry.tasks.filter((t) => isDone(t.status)).length} total={entry.tasks.length} className="mt-2" />
+                        <TaskGroupHeader entry={entry} expanded={expanded} onToggle={() => toggleGroup(entry.key)} onContact={() => setContact(entry.client)} />
                       </div>
                     )}
                     <div className={`grid gap-2 sm:grid-cols-2 ${entry.type === 'bunch' ? 'pl-3' : ''}`}>
@@ -231,17 +256,12 @@ export default function MyTasks() {
                 <tr><td colSpan={6} className="py-14 text-center text-zinc-400">No tasks for this day.</td></tr>
               ) : (
                 (() => { let n = 0; return groupByBunch(rows).flatMap((entry) => {
-                  const list = entry.type === 'bunch' ? entry.tasks : [entry.task];
+                  const expanded = Boolean(expandedGroups[entry.key]);
+                  const list = entry.type === 'bunch' ? (expanded ? entry.tasks : []) : [entry.task];
                   const header = entry.type === 'bunch' ? [
                     <tr key={entry.key} className="bg-zinc-50">
                       <td colSpan={6} className="px-5 py-2.5">
-                        <div className="flex flex-wrap items-center gap-3">
-                          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-zinc-900 text-white"><Layers className="h-3.5 w-3.5" /></span>
-                          <span className="font-semibold text-zinc-900">{entry.name}</span>
-                          {entry.client && <button onClick={() => setContact(entry.client)} className="rounded-full bg-white px-2.5 py-0.5 text-xs font-medium text-zinc-700 ring-1 ring-zinc-200 hover:bg-zinc-100">{entry.customer}</button>}
-                          <span className="text-xs text-zinc-500">{entry.tasks.length} tasks</span>
-                          <Progress done={entry.tasks.filter((t) => isDone(t.status)).length} total={entry.tasks.length} className="ml-auto w-44" />
-                        </div>
+                        <TaskGroupHeader entry={entry} expanded={expanded} onToggle={() => toggleGroup(entry.key)} onContact={() => setContact(entry.client)} />
                       </td>
                     </tr>,
                   ] : [];
@@ -306,6 +326,7 @@ export default function MyTasks() {
         <div className="mt-1 text-right text-[10px] font-medium text-zinc-400">{note.length}/300 characters</div>
       </Modal>
       <ViewTaskDialog taskId={viewId} onClose={() => setViewId(null)} onChanged={load} />
+      {handoverOpen && <TaskHandoverDialog tasks={all} user={user} onClose={() => setHandoverOpen(false)} onDone={load} />}
       <ContactModal client={contact} onClose={() => setContact(null)} />
     </div>
   );
