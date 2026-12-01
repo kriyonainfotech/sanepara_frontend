@@ -4,7 +4,7 @@ import toast from 'react-hot-toast';
 import { CheckCircle2, ChevronLeft, ChevronRight, ClipboardList, FileCheck2, FileClock, MessageCircle, Phone, Search, Users } from 'lucide-react';
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
-import { formatMoney, localToday, shiftMonth, shortDay } from '../lib/format';
+import { localToday, shiftMonth, shortDay } from '../lib/format';
 import PageHeader from '../components/PageHeader';
 import StatCard from '../components/StatCard';
 import Card from '../components/ui/Card';
@@ -17,6 +17,7 @@ import EmptyState from '../components/ui/EmptyState';
 import Progress from '../components/ui/Progress';
 import Modal from '../components/ui/Modal';
 import SearchSelect from '../components/tasks/SearchSelect';
+import { BillingCell, FilingFeeDialog } from '../components/GstFilingBilling';
 import { Field, Input } from '../components/ui/Field';
 
 const isMonth = (m) => /^\d{4}-(0[1-9]|1[0-2])$/.test(m || '');
@@ -124,67 +125,6 @@ function ReturnCell({ row, kind, today, canManage, onMarkReturn, onOpenDateModal
 function WorkCell({ row }) {
   if (!row.work) return <span className="text-xs text-zinc-400">—</span>;
   return <Progress done={row.work.steps.completed} total={row.work.steps.total} className="w-28" />;
-}
-
-function BillingCell({ row, onBill }) {
-  if (row.billing) {
-    return (
-      <div className="space-y-1 text-xs">
-        <Badge tone="green">Billed {formatMoney(row.billing.amount)}</Badge>
-        {row.billing.balance > 0 && <div className="text-rose-700">{formatMoney(row.billing.balance)} due</div>}
-      </div>
-    );
-  }
-  if (!row.done || row.billing !== null) return <span className="text-xs text-zinc-400">—</span>;
-  return (
-    <div className="space-y-1">
-      <Badge tone="amber">No linked sale</Badge>
-      {onBill && <div><Button type="button" size="sm" variant="secondary" onClick={() => onBill(row)}>Add filing fee</Button></div>}
-    </div>
-  );
-}
-
-function FilingFeeDialog({ row, onClose, onSaved }) {
-  const [fee, setFee] = useState(row.monthlyFilingFee ?? '');
-  const [date, setDate] = useState(localToday());
-  const [saving, setSaving] = useState(false);
-  const submit = async (event) => {
-    event.preventDefault();
-    if (saving) return;
-    setSaving(true);
-    try {
-      const { data } = await api.post(`/gst-filing/${row.filingId}/bill-period`, {
-        period: row.period, professionalFee: Number(fee), saleDate: date,
-      });
-      toast.success(data.message);
-      onSaved();
-      onClose();
-    } catch (error) {
-      toast.error(errorMessage(error));
-      if (error.response?.status === 409) onSaved();
-    } finally {
-      setSaving(false);
-    }
-  };
-  return (
-    <Modal open title="Add filing fee" description={[row.customer.businessName, row.gstNumber, row.periodLabel].filter(Boolean).join(' · ')}
-      onClose={() => { if (!saving) onClose(); }} footer={
-        <>
-          <Button variant="secondary" onClick={onClose} disabled={saving}>Cancel</Button>
-          <Button type="submit" form="filing-fee" loading={saving}>Create Sale</Button>
-        </>
-      }>
-      <form id="filing-fee" onSubmit={submit} className="space-y-3">
-        <Field label="Professional fee (₹)" required>
-          <Input type="number" required min="0.01" step="0.01" autoFocus value={fee} onChange={(e) => setFee(e.target.value)} />
-        </Field>
-        <Field label="Sale date" required>
-          <Input type="date" required value={date} onChange={(e) => setDate(e.target.value)} />
-        </Field>
-        <p className="text-xs text-zinc-500">If you already entered a sale manually for this GSTIN and period, check it in Sales before creating another.</p>
-      </form>
-    </Modal>
-  );
 }
 
 export default function GstReturns() {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { BellRing, CheckCircle2, ExternalLink, MessageCircle, MessageSquareText, Phone, Send, ShoppingCart, Receipt } from 'lucide-react';
+import { BellRing, CheckCircle2, ExternalLink, MessageCircle, MessageSquareText, Phone, Search, Send, ShoppingCart, Receipt } from 'lucide-react';
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { formatDate, monthLabel } from '../lib/format';
@@ -108,6 +108,7 @@ export default function Reminders() {
   const [month, setMonth] = useState('');
   const [data, setData] = useState(null);
   const [tab, setTab] = useState('pending');
+  const [gstinSearch, setGstinSearch] = useState('');
   const [selected, setSelected] = useState(new Set());
   const [sending, setSending] = useState(false);
   const [results, setResults] = useState(null);
@@ -156,7 +157,17 @@ export default function Reminders() {
     }
   };
 
-  const rows = (data?.data || []).filter((r) => (tab === 'pending' ? !isDone(r) : tab === 'complete' ? isDone(r) : true));
+  const searchQuery = gstinSearch.trim().toUpperCase();
+  const rows = (data?.data || []).filter((r) => {
+    const matchesTab = tab === 'all' || isDone(r) === (tab === 'complete');
+    const searchFields = [
+      r.customer?.businessName,
+      r.customer?.contactPerson,
+      r.customer?.phone,
+      ...(r.activeGstins ?? [r.customer?.gstNumber]),
+    ];
+    return matchesTab && (!searchQuery || searchFields.some((value) => value?.toUpperCase().includes(searchQuery)));
+  });
   const selectable = rows.filter((r) => !isDone(r) && r.hasMobile);
   const allSelected = selectable.length > 0 && selectable.every((r) => selected.has(r._id));
   const toggle = (id) => setSelected((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
@@ -183,16 +194,24 @@ export default function Reminders() {
               WhatsApp API is not connected yet — reminders open WhatsApp with the message ready (one click to send). Super Admin can connect it in Settings → WhatsApp API to send directly from the CRM.
             </div>
           )}
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="mb-3 flex flex-wrap items-center gap-2">
             <Tabs value={tab} onChange={setTab} items={[{ key: 'pending', label: 'Pending', count: s.pending }, { key: 'complete', label: 'Complete', count: s.complete }, { key: 'all', label: 'All', count: s.total }]} />
-            {canSend && selected.size > 0 && <Button size="sm" icon={Send} loading={sending} onClick={() => send([...selected])}>Remind selected ({selected.size})</Button>}
+            <div className="relative w-full sm:w-64">
+              <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+              <Input type="search" aria-label="Search by name, mobile or GSTIN" placeholder="Search name, mobile or GSTIN"
+                className="!pl-9" value={gstinSearch} onChange={(e) => {
+                  setGstinSearch(e.target.value);
+                  setSelected(new Set());
+                }} />
+            </div>
+            {canSend && selected.size > 0 && <Button className="ml-auto" size="sm" icon={Send} loading={sending} onClick={() => send([...selected])}>Remind selected ({selected.size})</Button>}
           </div>
           <Card className="overflow-hidden">
             {data.data.length === 0 ? (
               <EmptyState icon={BellRing} title="No running GST customers" message="Customers added in Running GST Filing show up here every month."
                 action={can('gst_filing') && <Link to="/gst-filing"><Button variant="secondary">Go to Running GST Filing</Button></Link>} />
             ) : rows.length === 0 ? (
-              <p className="py-12 text-center text-sm text-zinc-400">{tab === 'pending' ? 'Everyone has sent their bills.' : 'Nothing here.'}</p>
+              <p className="py-12 text-center text-sm text-zinc-400">{searchQuery ? 'No matching customers in this tab.' : tab === 'pending' ? 'Everyone has sent their bills.' : 'Nothing here.'}</p>
             ) : (
               <>
               {/* Phones & tablets: cards */}

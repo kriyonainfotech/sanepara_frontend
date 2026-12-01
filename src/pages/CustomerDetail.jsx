@@ -4,7 +4,7 @@ import toast from 'react-hot-toast';
 import { ArrowLeft, Layers, Mail, MapPin, Pencil, Phone, Plus, Receipt, Trash2, UserPlus, UserRound, X } from 'lucide-react';
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
-import { formatDate, formatMoney, localToday } from '../lib/format';
+import { formatDate, formatMoney, localToday, shiftMonth } from '../lib/format';
 import { firmLabel, stateOf } from '../lib/gst';
 import FirmSelect from '../components/FirmSelect';
 import Card from '../components/ui/Card';
@@ -20,6 +20,7 @@ import { Field, Input, Select, Textarea } from '../components/ui/Field';
 import CustomerFormModal from '../components/CustomerFormModal';
 import CustomerAccount from '../components/sales/CustomerAccount';
 import SaleDialog from '../components/sales/SaleDialog';
+import { BillingCell, FilingFeeDialog } from '../components/GstFilingBilling';
 
 const STATUS = {
   pending: { label: 'Unscheduled', tone: 'amber' },
@@ -27,6 +28,64 @@ const STATUS = {
   completed: { label: 'Completed', tone: 'green' },
   cancelled: { label: 'Cancelled', tone: 'zinc' },
 };
+
+function CustomerGstFilings({ customerId, onBilled }) {
+  const { can } = useAuth();
+  const [month, setMonth] = useState(() => shiftMonth(localToday(), -1).slice(0, 7));
+  const [result, setResult] = useState(null);
+  const [billingRow, setBillingRow] = useState(null);
+  const [refresh, setRefresh] = useState(0);
+  const showBilling = can('sales', 'view') || can('sales', 'create');
+  const canBill = can('sales', 'create');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api.get('/gst-filing/tracker', { params: { customer: customerId, month }, signal: controller.signal })
+      .then(({ data }) => {
+        if (!controller.signal.aborted) setResult({ month, customerId, rows: data.data.filter((row) => row.customer._id === customerId) });
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) setResult({ month, customerId, error: errorMessage(error) });
+      });
+    return () => controller.abort();
+  }, [customerId, month, refresh]);
+
+  const active = result?.month === month && result.customerId === customerId ? result : null;
+  return (
+    <Card className="mt-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 px-5 py-4">
+        <h2 className="text-sm font-semibold">GST Filing &amp; Billing</h2>
+        <div className="w-44">
+          <Input type="month" title="Select filing month" value={month} onChange={(e) => { if (e.target.value) setMonth(e.target.value); }} />
+        </div>
+      </div>
+      {!active ? <Spinner /> : active.error ? (
+        <p role="alert" className="px-5 py-4 text-sm text-rose-700">{active.error}</p>
+      ) : !active.rows.length ? (
+        <p className="px-5 py-4 text-sm text-zinc-500">No GST filings for this customer in the selected month.</p>
+      ) : (
+        <ul className="divide-y divide-zinc-100">
+          {active.rows.map((row) => (
+            <li key={row.filingId} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+              <div>
+                <div className="text-sm font-medium">{row.firmName || row.customer.businessName}</div>
+                <div className="text-xs text-zinc-500">{[row.gstNumber, row.periodLabel].filter(Boolean).join(' · ')}</div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <Badge tone={row.done ? 'green' : 'amber'}>{row.done ? 'Filing done' : 'Filing pending'}</Badge>
+              </div>
+              {showBilling && <BillingCell row={row} onBill={canBill ? setBillingRow : undefined} />}
+            </li>
+          ))}
+        </ul>
+      )}
+      {billingRow && <FilingFeeDialog row={billingRow} onClose={() => setBillingRow(null)} onSaved={() => {
+        setRefresh((value) => value + 1);
+        onBilled();
+      }} />}
+    </Card>
+  );
+}
 
 function Info({ icon: Icon, label, value, mono }) {
   return (
@@ -468,6 +527,10 @@ export default function CustomerDetail() {
         </Card>
       </div>
 
+      {can('gst_filing', 'view') && <CustomerGstFilings customerId={id} onBilled={() => {
+        load();
+        setAccountKey((key) => key + 1);
+      }} />}
       {can('sales', 'view') && (
         <div className="mt-6">
           <CustomerAccount customerId={id} refreshKey={accountKey} onChanged={load} />
