@@ -33,7 +33,7 @@ function Stat({ label, value, icon: Icon, tone, sub }) {
   );
 }
 
-function SalesTab({ month, date, refreshKey, onOpen, onCollect, canCollect, onPaymentSaved }) {
+function SalesTab({ month, date, refreshKey, onOpen, onCollect, canCollect, onPaymentSaved, gstSales = false }) {
   const [data, setData] = useState(null);
   const [search, setSearch] = useState('');
   const [q, setQ] = useState('');
@@ -58,6 +58,7 @@ function SalesTab({ month, date, refreshKey, onOpen, onCollect, canCollect, onPa
     api.get('/sales', {
       signal: controller.signal,
       params: {
+        ...(gstSales && { gstSales: 'true' }),
         ...(date ? { from: date, to: date } : { month: acrossMonths ? 'all' : month }),
         ...(q && { search: q }),
         ...(status && { status }),
@@ -69,7 +70,7 @@ function SalesTab({ month, date, refreshKey, onOpen, onCollect, canCollect, onPa
         if (!controller.signal.aborted) setData({ error: errorMessage(error) });
       });
     return () => controller.abort();
-  }, [month, date, q, status, partner, service, allPending, refreshKey]);
+  }, [month, date, q, status, partner, service, allPending, refreshKey, gstSales]);
 
   const s = data?.stats;
   const selectedTotal = selected.reduce((total, sale) => total + sale.balance, 0);
@@ -463,7 +464,7 @@ function OutstandingList({ channel, onCollect }) {
 }
 
 export default function Sales() {
-  const { can } = useAuth();
+  const { can, isSuperAdmin } = useAuth();
   const [tab, setTab] = useState('sales');
   const [month, setMonth] = useState(localToday().slice(0, 7));
   const [date, setDate] = useState('');
@@ -523,8 +524,9 @@ export default function Sales() {
           </>
         }
       />
-      <Tabs className="mb-5" value={tab} onChange={setTab} items={[{ key: 'sales', label: 'Sales' }, { key: 'payments', label: 'Payments Received' }, { key: 'outstanding', label: 'Outstanding' }]} />
+      <Tabs className="mb-5" value={tab} onChange={setTab} items={[{ key: 'sales', label: 'Sales' }, ...(isSuperAdmin ? [{ key: 'gst-sales', label: 'GST Sales' }] : []), { key: 'payments', label: 'Payments Received' }, { key: 'outstanding', label: 'Outstanding' }]} />
       {tab === 'sales' && <SalesTab month={month} date={date} refreshKey={refreshKey} onOpen={setOpenId} onCollect={setCollecting} canCollect={canCollect} onPaymentSaved={refresh} />}
+      {tab === 'gst-sales' && isSuperAdmin && <SalesTab month={month} date={date} refreshKey={refreshKey} onOpen={setOpenId} onCollect={setCollecting} canCollect={canCollect} onPaymentSaved={refresh} gstSales />}
       {tab === 'payments' && <PaymentsTab month={month} date={date} refreshKey={refreshKey} onOpen={setOpenId} />}
       {tab === 'outstanding' && <OutstandingTab refreshKey={refreshKey} onCollect={canCollect ? setOutstandingCustomer : undefined} />}
 

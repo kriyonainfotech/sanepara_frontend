@@ -127,6 +127,7 @@ export default function Customers() {
                     <div className="min-w-0 flex-1">
                       <div className="truncate font-medium text-zinc-900">{c.businessName}</div>
                       {c.contactPerson && <div className="truncate text-xs text-zinc-500">{c.contactPerson}</div>}
+                      {c.ledgerMatches?.map((name) => <div key={name} className="truncate text-xs text-indigo-600">Ledger: {name}</div>)}
                     </div>
                   </div>
                   <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
@@ -159,6 +160,7 @@ export default function Customers() {
                           <div className="min-w-0">
                             <div className="truncate font-medium text-zinc-900">{c.businessName}</div>
                             {c.contactPerson && <div className="truncate text-xs text-zinc-500">{c.contactPerson}</div>}
+                            {c.ledgerMatches?.map((name) => <div key={name} className="truncate text-xs text-indigo-600">Ledger: {name}</div>)}
                           </div>
                         </div>
                       </td>

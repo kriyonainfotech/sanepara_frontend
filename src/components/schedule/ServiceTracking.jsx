@@ -17,6 +17,7 @@ export default function ServiceTracking() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
+  const [updatingTask, setUpdatingTask] = useState('');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -30,6 +31,26 @@ export default function ServiceTracking() {
   }, [service, refresh]);
 
   const assignments = result?.data || [];
+  async function updateTaskStatus(work, status) {
+    if (!work.taskId || updatingTask) return;
+    setUpdatingTask(work.taskId);
+    try {
+      await api.patch(`/tasks/${work.taskId}/status`, { status });
+      setResult((current) => current && ({
+        ...current,
+        data: current.data.map((assignment) => ({
+          ...assignment,
+          steps: assignment.steps.map((step) => step.taskId === work.taskId
+            ? { ...step, status: status === 'Done' ? 'Completed' : 'Scheduled' }
+            : step),
+        })),
+      }));
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setUpdatingTask('');
+    }
+  }
   const steps = new Map(assignments.flatMap((item) => item.steps.map((work) => [work.key, work.title])));
   const rows = assignments.map((item) => ({
     ...item,
@@ -103,6 +124,18 @@ export default function ServiceTracking() {
                     <span>{index + 1}. {work.title}</span>
                     <div className="flex flex-wrap items-center gap-2">
                       <Badge tone={work.status === 'Completed' ? 'green' : 'amber'}>{work.status}</Badge>
+                      {work.taskId && (
+                        <select
+                          aria-label={`Task status for ${work.title}`}
+                          className="h-8 rounded-lg border border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-700 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 disabled:opacity-50"
+                          value={work.status === 'Completed' ? 'Done' : 'Pending'}
+                          disabled={Boolean(updatingTask)}
+                          onChange={(event) => updateTaskStatus(work, event.target.value)}
+                        >
+                          <option value="Pending">Pending</option>
+                          <option value="Done">Done</option>
+                        </select>
+                      )}
                       {(work.assignee || work.date) && <span className="text-xs text-zinc-500">
                         {[work.assignee, work.date && shortDay(work.date)].filter(Boolean).join(' · ')}
                       </span>}

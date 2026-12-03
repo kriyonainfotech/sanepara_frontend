@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import Spinner from './ui/Spinner';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { ChevronsUpDown, KeyRound, ListChecks, LogOut, Menu, QrCode, Search, TrendingUp, UserPlus, Wallet, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -191,7 +192,9 @@ export default function Layout() {
           <div className="mx-auto flex max-w-[96rem] flex-col gap-5 px-4 py-6 sm:px-8 sm:py-8 xl:flex-row xl:gap-6">
             <QuickActions />
             <div className="min-w-0 flex-1">
-              <Outlet />
+              <Suspense fallback={<Spinner />}>
+                <Outlet />
+              </Suspense>
             </div>
           </div>
         </main>

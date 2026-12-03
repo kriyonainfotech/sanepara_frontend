@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
-import { CalendarCog, Copy, Eye, EyeOff, FileCheck2, History, KeyRound, Pause, Pencil, Play, Plus, Search, Settings2, Trash2, WandSparkles } from 'lucide-react';
+import { CalendarCog, Copy, Eye, EyeOff, FileCheck2, History, KeyRound, Pause, Pencil, Play, Plus, Search, Settings2, Trash2, Upload, WandSparkles } from 'lucide-react';
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { localToday, longDay } from '../lib/format';
@@ -20,6 +20,7 @@ import SearchSelect from '../components/tasks/SearchSelect';
 import Progress from '../components/ui/Progress';
 import Checkbox from '../components/ui/Checkbox';
 import { Field, Input, Select, Textarea } from '../components/ui/Field';
+import ImportGstFilingsModal from '../components/ImportGstFilingsModal';
 
 const RETURN_TYPES = ['Monthly', 'Quarterly (QRMP)', 'Composition'];
 const ACTION_TONE = { Started: 'blue', Stopped: 'red', Resumed: 'green' };
@@ -374,6 +375,7 @@ export default function GstFiling() {
   const [history, setHistory] = useState(null);
   const [deleting, setDeleting] = useState(null);
   const [login, setLogin] = useState(null);
+  const [importOpen, setImportOpen] = useState(false);
 
   useEffect(() => { const t = setTimeout(() => setQ(search), 300); return () => clearTimeout(t); }, [search]);
   const load = useCallback(() => {
@@ -396,7 +398,7 @@ export default function GstFiling() {
   return (
     <div>
       <PageHeader title="Running GST Filing" description="Customers whose GST filing the firm is doing right now. Stop or resume filing any time."
-        actions={canManage && <Button icon={Plus} onClick={() => setEditing(null)}>Add Customer</Button>} />
+      actions={canManage && <div className="flex gap-2"><Button variant="secondary" icon={Upload} onClick={() => setImportOpen(true)}>Import Excel</Button><Button icon={Plus} onClick={() => setEditing(null)}>Add Customer</Button></div>} />
       {s && (
         <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-5">
           <StatCard label="Running" value={s.running} icon={Play} tone="green" />
@@ -496,6 +498,7 @@ export default function GstFiling() {
         )}
       </Card>
       <FilingDialog open={editing !== undefined} filing={editing} existing={allIds} onClose={() => setEditing(undefined)} onSaved={load} />
+      <ImportGstFilingsModal open={importOpen} onClose={() => setImportOpen(false)} onImported={load} />
       <ToggleDialog filing={toggling} onClose={() => setToggling(null)} onDone={load} />
       <HistoryDialog filing={history} onClose={() => setHistory(null)} />
       <LoginDialog filing={login} onClose={() => setLogin(null)} onSaved={load} />

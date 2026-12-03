@@ -5,14 +5,17 @@ import Modal from './ui/Modal';
 import Button from './ui/Button';
 import Badge from './ui/Badge';
 import { api, errorMessage } from '../lib/api';
-import { downloadCsv, readFile } from '../lib/sheet';
+import { readFile } from '../lib/sheet';
 
 // Sheet column headings we understand, compared without case, spaces or punctuation.
 const COLUMNS = {
   businessName: ['businessname', 'business', 'firmname', 'firm', 'companyname', 'company', 'name', 'clientname', 'client', 'tradename', 'partyname', 'party'],
   contactPerson: ['contactperson', 'contact', 'contactname', 'ownername', 'owner', 'person'],
   phone: ['mobile', 'mobileno', 'mobilenumber', 'phone', 'phoneno', 'phonenumber', 'whatsapp', 'whatsappno', 'whatsappnumber', 'contactno', 'contactnumber', 'number', 'mob'],
-  gstNumber: ['gstnumber', 'gst', 'gstin', 'gstno', 'gstinno', 'gstinnumber'],
+  gstNumber: ['gstnumber', 'gst', 'gstin', 'gstno', 'gstinno', 'gstinnumber', 'gstnumbers', 'gstins'],
+  gstFirmName: ['gstfirmname', 'gstfirmnames', 'gstbusinessname', 'gstbusinessnames'],
+  gstOwnerName: ['gstownername', 'gstownernames'],
+  gstAddress: ['gstaddress', 'gstaddresses'],
   email: ['email', 'emailid', 'mail'],
   address: ['address', 'addr', 'city'],
   notes: ['notes', 'note', 'remarks', 'remark'],
@@ -21,15 +24,7 @@ const COLUMNS = {
 };
 const norm = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
-const SAMPLE = [
-  ['Business Name', 'Contact Person', 'Mobile', 'GST Number', 'Email', 'Address', 'Notes', 'GST Filing', 'Referred By'],
-  ['Shree Ganesh Traders', 'Ramesh Patel', '9825012345', '24ABCDE1234F1Z5', 'ganesh@example.com', 'Ring Road, Surat', '', 'Monthly', 'Suresh Bhai'],
-  ['Krishna Textiles', 'Mahesh Shah', '9876543210', '', '', 'Varachha, Surat', 'ITR only', '', ''],
-];
-
-function downloadSample() {
-  downloadCsv(SAMPLE, 'customers-import-sample.csv');
-}
+const sampleUrl = `${import.meta.env.BASE_URL}customers-import-sample.xlsx`;
 
 // Sheet rows → customer rows, using the first row that has a business name column as headings.
 function toCustomers(sheet) {
@@ -46,6 +41,10 @@ function toCustomers(sheet) {
     .map((r, i) => ({ row: headerAt + i + 2, ...Object.fromEntries(Object.entries(index).map(([k, col]) => [k, r[col] == null ? '' : String(r[col]).trim()])) }))
     .filter((r) => Object.keys(index).some((k) => r[k]));
 }
+
+const hasGstContinuation = (rows) => rows.some((row) =>
+  !row.businessName && !row.phone && (row.gstNumber || row.gstFirmName || row.gstOwnerName || row.gstAddress)
+);
 
 const STATUS = {
   ok: { tone: 'green', label: 'Will import', icon: CheckCircle2 },
@@ -67,10 +66,16 @@ export default function ImportCustomersModal({ open, onClose, onImported }) {
   const pick = async (file) => {
     if (!file) return;
     setBusy(true);
+    setFileName('');
+    setRows(null);
+    setCheck(null);
     try {
       const customers = toCustomers(await readFile(file));
       if (!customers.length) throw new Error('The file has no customer rows under the headings');
       const { data } = await api.post('/customers/import', { rows: customers, dryRun: true });
+      if (hasGstContinuation(customers) && !data.supportsGstContinuationRows) {
+        throw new Error('The running backend cannot import GST-only rows. Restart it with the updated code, then upload the file again.');
+      }
       setFileName(file.name); setRows(customers); setCheck(data);
     } catch (err) {
       toast.error(err.response ? errorMessage(err) : err.message);
@@ -115,16 +120,19 @@ export default function ImportCustomersModal({ open, onClose, onImported }) {
             className="flex w-full flex-col items-center gap-2 rounded-xl border-2 border-dashed border-zinc-200 px-6 py-10 text-center transition-colors hover:border-zinc-400 hover:bg-zinc-50 disabled:opacity-60">
             <FileSpreadsheet className="h-8 w-8 text-emerald-600" />
             <span className="text-sm font-medium text-zinc-900">{busy ? 'Reading file…' : 'Choose Excel (.xlsx) or CSV file'}</span>
-            <span className="text-xs text-zinc-500">First row must be the column headings</span>
+            <span className="text-xs text-zinc-500">Keep the column headings from the sample workbook.</span>
           </button>
           <div className="rounded-lg bg-zinc-50 p-4 text-xs leading-relaxed text-zinc-600">
             <div className="mb-1.5 flex items-center justify-between">
-              <span className="font-semibold text-zinc-800">Columns</span>
-              <Button size="sm" variant="secondary" icon={Download} onClick={downloadSample}>Sample file</Button>
+              <span className="font-semibold text-zinc-800">Import template</span>
+              <a href={sampleUrl} download className="inline-flex items-center gap-1.5 rounded-md border border-zinc-200 bg-white px-3 py-1.5 font-medium text-zinc-800 hover:bg-zinc-100">
+                <Download className="h-4 w-4" /> Download Excel sample
+              </a>
             </div>
             <b>Business Name</b> and <b>Mobile</b> (10 digits) are required. Optional: Contact Person, GST Number, Email, Address, Notes.
             <br /><b>GST Filing</b> (optional): <i>Monthly</i>, <i>Quarterly</i> or <i>Composition</i> also adds the customer to Running GST Filing from today.
             <br /><b>Referred By</b> (optional): a B2B partner’s name or firm name links that partner; any other name is saved as text.
+            <br />Fill the customer details and first GSTIN on one row. For each additional GSTIN, use the next row and fill only the GST columns. Start a new customer by entering their Business Name and Mobile.
             <br />Customers already in the CRM (same GST number, or same business name and mobile) are skipped.
           </div>
         </div>
@@ -148,7 +156,12 @@ export default function ImportCustomersModal({ open, onClose, onImported }) {
                   return (
                     <tr key={r.row}>
                       <td className="px-3 py-2 tabular-nums text-zinc-400">{r.row}</td>
-                      <td className="px-3 py-2"><div className="font-medium text-zinc-800">{r.businessName || <span className="text-zinc-400">—</span>}</div>{r.gstNumber && <div className="font-mono text-[11px] text-zinc-500">{r.gstNumber}</div>}</td>
+                      <td className="px-3 py-2">
+                        <div className="font-medium text-zinc-800">{r.businessName || <span className="text-zinc-400">—</span>}</div>
+                        {(r.gstNumbers ?? (r.gstNumber ? [r.gstNumber] : [])).map((gstNumber, i) => (
+                          <div key={i} className="font-mono text-[11px] text-zinc-500">{gstNumber}</div>
+                        ))}
+                      </td>
                       <td className="px-3 py-2 tabular-nums text-zinc-600">{r.phone || '—'}</td>
                       <td className="px-3 py-2"><Badge tone={st.tone}><st.icon className="h-3 w-3" />{st.label}</Badge>{r.message && <div className="mt-0.5 text-[11px] text-zinc-500">{r.message}</div>}</td>
                     </tr>
