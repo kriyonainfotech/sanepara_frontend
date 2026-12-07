@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { api, errorMessage } from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
-import { formatMoney, localToday } from '../../lib/format';
+import { formatDate, formatMoney, localToday } from '../../lib/format';
 import { PAY_MODES } from '../../lib/sales';
 import Modal from '../ui/Modal';
 import Button from '../ui/Button';
 import { Field, Input, Select, Textarea } from '../ui/Field';
 import SearchSelect from '../tasks/SearchSelect';
+import TaskDialog from '../tasks/TaskDialog';
 import BankSelect from '../BankSelect';
 import FirmSelect from '../FirmSelect';
 
@@ -30,10 +31,14 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset, invoi
   const [saving, setSaving] = useState(false);
   const [customerFormOpen, setCustomerFormOpen] = useState(false);
   const [addingCustomer, setAddingCustomer] = useState(false);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [scheduledTasks, setScheduledTasks] = useState([]);
 
   useEffect(() => {
     if (!open) return;
     setCustomerFormOpen(false);
+    setScheduleOpen(false);
+    setScheduledTasks([]);
     setAdditionalItems([]);
     const controller = new AbortController();
     setCustomers([]);
@@ -198,6 +203,39 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset, invoi
     }
   };
 
+  const scheduleTask = async (task) => {
+    try {
+      const { data: { data: createdTask } } = await api.post('/tasks', task);
+      setScheduledTasks((tasks) => [...tasks, createdTask]);
+      toast.success('Task scheduled');
+      setScheduleOpen(false);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  };
+
+  const taskMembers = [user, ...members.filter((member) =>
+    member._id !== user._id && (user.role === 'superadmin' || (user.role === 'admin' && member.role === 'team'))
+  )];
+  const customerTasks = scheduledTasks.filter((task) => task.client?._id === f.customer);
+
+  if (open && scheduleOpen) {
+    return (
+      <TaskDialog
+        open
+        title="Schedule Task"
+        type="Team"
+        initialData={{ client: f.customer }}
+        defaultAssignee={user._id}
+        assignableMembers={taskMembers}
+        customers={customers}
+        lockClient
+        onClose={() => setScheduleOpen(false)}
+        onSubmit={scheduleTask}
+      />
+    );
+  }
+
   return (
     <Modal open={open} onClose={addingCustomer ? () => {} : onClose} size="lg" scroll title={editing ? `Edit Sale ${sale.saleNo}` : invoiceMode ? 'Create Invoice' : 'New Sale'} footer={
       <>
@@ -286,8 +324,29 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset, invoi
                 onClick={() => setAdditionalItems((items) => [...items, { key: crypto.randomUUID(), title: '', service: '', customerService: '', professionalFee: '', govtFee: '' }])}>
                 + Add service to invoice
               </Button>
+              {can('tasks', 'create') && (
+                <Button type="button" size="sm" variant="secondary" disabled={!f.customer || customerFormOpen || saving}
+                  onClick={() => setScheduleOpen(true)}>
+                  Schedule now
+                </Button>
+              )}
               {additionalItems.length > 0 && <p className="text-sm font-semibold">Invoice total {formatMoney(total)}</p>}
             </div>
+            {customerTasks.length > 0 && (
+              <section className="space-y-2 rounded-xl border border-zinc-200 p-3">
+                <h3 className="text-sm font-medium text-zinc-900">Scheduled tasks</h3>
+                <ul className="divide-y divide-zinc-100">
+                  {customerTasks.map((task) => (
+                    <li key={task._id} className="py-2 first:pt-0 last:pb-0">
+                      <p className="break-words text-sm font-medium text-zinc-900">{task.title}</p>
+                      <p className="text-xs text-zinc-600">
+                        {[task.assignedTo?.name, formatDate(task.dueDate), task.taskTime].filter(Boolean).join(' · ')}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
           </div>
         )}
 

@@ -12,7 +12,7 @@ import { Field, Input, Select, Textarea } from '../ui/Field';
  * lockClient: customer is fixed (scheduling from Schedule Management).
  * onUnschedule: shows an "Unschedule" button when editing a scheduled item.
  */
-export default function TaskDialog({ open, onClose, onSubmit, initialData, type = 'Personal', members = [], customers = [], defaultAssignee = '', defaultDueDate, lockClient, onUnschedule, title }) {
+export default function TaskDialog({ open, onClose, onSubmit, initialData, type = 'Personal', members = [], assignableMembers, customers = [], defaultAssignee = '', defaultDueDate, lockClient, onUnschedule, title }) {
   const [form, setForm] = useState({});
   const [templates, setTemplates] = useState([]);
   const [saving, setSaving] = useState(false);
@@ -37,7 +37,10 @@ export default function TaskDialog({ open, onClose, onSubmit, initialData, type 
   }, [open]);
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
-  const assignable = editing ? members : members.filter((m) => (type === 'Team' ? m.role === 'team' : type === 'Admin' ? m.role === 'admin' : false));
+  const assignable = assignableMembers ?? (editing ? members : members.filter((m) => (type === 'Team' ? m.role === 'team' : type === 'Admin' ? m.role === 'admin' : false)));
+  const close = () => {
+    if (!saving) onClose();
+  };
 
   const submit = async (e) => {
     e.preventDefault();
@@ -53,14 +56,14 @@ export default function TaskDialog({ open, onClose, onSubmit, initialData, type 
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={close}
       title={title || (editing ? 'Edit Task' : 'Create New Task')}
       footer={
         <>
           {onUnschedule && editing && (
             <Button variant="ghost" className="mr-auto !text-red-600 hover:!bg-red-50" onClick={onUnschedule}>Unschedule</Button>
           )}
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button variant="secondary" onClick={close} disabled={saving}>Cancel</Button>
           <Button type="submit" form="task-dialog" loading={saving}>{editing ? 'Save Changes' : 'Create Task'}</Button>
         </>
       }
