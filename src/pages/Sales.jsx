@@ -7,6 +7,8 @@ import { useAuth } from '../context/AuthContext';
 import { formatMoney, localToday, longDay, shortDay } from '../lib/format';
 import { SALE_STATUS_TONE } from '../lib/sales';
 import PageHeader from '../components/PageHeader';
+import ExcelReportButton from '../components/ExcelReportButton';
+import { salesExcelReport } from '../lib/excelReports';
 import Card from '../components/ui/Card';
 import Button from '../components/ui/Button';
 import Badge from '../components/ui/Badge';
@@ -46,6 +48,16 @@ function SalesTab({ month, date, refreshKey, onOpen, onCollect, canCollect, onPa
   const [selected, setSelected] = useState([]);
   const [receiving, setReceiving] = useState(false);
   const { can } = useAuth();
+  const effectiveMonth = !date && status === 'open' && allPending ? 'all' : month;
+
+  const saleFilters = (text) => ({
+    ...(gstSales && { gstSales: 'true' }),
+    ...(date ? { from: date, to: date } : { month: effectiveMonth }),
+    search: text || undefined,
+    status: status || undefined,
+    b2bPartner: partner || undefined,
+    service: service || undefined,
+  });
 
   useEffect(() => { setSelected([]); }, [refreshKey]);
   useEffect(() => { const t = setTimeout(() => setQ(search), 300); return () => clearTimeout(t); }, [search]);
@@ -54,17 +66,9 @@ function SalesTab({ month, date, refreshKey, onOpen, onCollect, canCollect, onPa
   useEffect(() => {
     const controller = new AbortController();
     setData(null);
-    const acrossMonths = !date && status === 'open' && allPending;
     api.get('/sales', {
       signal: controller.signal,
-      params: {
-        ...(gstSales && { gstSales: 'true' }),
-        ...(date ? { from: date, to: date } : { month: acrossMonths ? 'all' : month }),
-        ...(q && { search: q }),
-        ...(status && { status }),
-        ...(partner && { b2bPartner: partner }),
-        ...(service && { service }),
-      },
+      params: saleFilters(q),
     }).then((r) => { if (!controller.signal.aborted) setData(r.data); })
       .catch((error) => {
         if (!controller.signal.aborted) setData({ error: errorMessage(error) });
@@ -139,6 +143,7 @@ function SalesTab({ month, date, refreshKey, onOpen, onCollect, canCollect, onPa
             </Select>
           </div>
         )}
+        <ExcelReportButton label="Sales Excel Report" filename={`${gstSales ? 'gst-sales' : 'sales'}-${date || effectiveMonth}.xlsx`} load={() => salesExcelReport(saleFilters(search))} />
       </div>
       {canCollect && selected.length > 0 && (
         <div className="sticky top-0 z-10 mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-2 shadow-sm">

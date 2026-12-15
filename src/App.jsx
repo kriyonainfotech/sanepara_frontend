@@ -9,6 +9,7 @@ const Login = lazy(() => import('./pages/Login'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Customers = lazy(() => import('./pages/Customers'));
 const CustomerDetail = lazy(() => import('./pages/CustomerDetail'));
+const CallLog = lazy(() => import('./pages/CallLog'));
 const Services = lazy(() => import('./pages/Services'));
 const Team = lazy(() => import('./pages/Team'));
 const Permissions = lazy(() => import('./pages/Permissions'));
@@ -62,6 +63,7 @@ export default function App() {
           <Route index element={<Dashboard />} />
           <Route path="customers" element={<Protected item={navItem('/customers')}><Customers /></Protected>} />
           <Route path="customers/:id" element={<Protected item={navItem('/customers')}><CustomerDetail /></Protected>} />
+          <Route path="call-log" element={<Protected item={navItem('/call-log')}><CallLog /></Protected>} />
           <Route path="services" element={<Protected item={navItem('/services')}><Services /></Protected>} />
           <Route path="schedule" element={<Protected item={navItem('/schedule')}><ScheduleManagement /></Protected>} />
           <Route path="tasks" element={<Protected item={navItem('/tasks')}><TasksManagement /></Protected>} />

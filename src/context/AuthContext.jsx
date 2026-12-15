@@ -8,29 +8,51 @@ export function AuthProvider({ children }) {
   const [permissions, setPermissions] = useState({});
   const [loading, setLoading] = useState(true);
 
-  const refresh = useCallback(
-    () =>
-      api.get('/auth/me').then((r) => {
-        setUser(r.data.user);
-        setPermissions(r.data.permissions || {});
-      }),
-    []
-  );
+  const refresh = useCallback(async (signal) => {
+    const token = localStorage.getItem(TOKEN_KEY);
+    if (!token) return;
+    const { data } = await api.get('/auth/me', { signal, timeout: 5000 });
+    if (signal?.aborted || token !== localStorage.getItem(TOKEN_KEY)) return;
+    setUser(data.user);
+    setPermissions(data.permissions || {});
+  }, []);
 
   useEffect(() => {
     if (!localStorage.getItem(TOKEN_KEY)) return setLoading(false);
-    refresh()
-      .catch(() => localStorage.removeItem(TOKEN_KEY))
-      .finally(() => setLoading(false));
+    const controller = new AbortController();
+    let retryTimer;
+    const restore = async (canRetry) => {
+      try {
+        await refresh(controller.signal);
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        const status = err.response?.status;
+        if (canRetry && (!status || status >= 500)) {
+          retryTimer = setTimeout(() => restore(false), 800);
+          return;
+        }
+      }
+      if (!controller.signal.aborted) setLoading(false);
+    };
+    restore(true);
+    return () => {
+      controller.abort();
+      clearTimeout(retryTimer);
+    };
   }, [refresh]);
 
-  // Pick up permission changes made by Super Admin without needing a re-login.
+  // Check permissions and recover a saved session after a temporary outage.
   useEffect(() => {
-    if (!user) return;
-    const onFocus = () => refresh().catch(() => {});
-    window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, [user, refresh]);
+    const controller = new AbortController();
+    const reconnect = () => refresh(controller.signal).catch(() => {});
+    window.addEventListener('focus', reconnect);
+    window.addEventListener('online', reconnect);
+    return () => {
+      controller.abort();
+      window.removeEventListener('focus', reconnect);
+      window.removeEventListener('online', reconnect);
+    };
+  }, [refresh]);
 
   const login = async (email, password) => {
     const { data } = await api.post('/auth/login', { email, password });

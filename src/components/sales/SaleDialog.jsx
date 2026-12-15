@@ -16,9 +16,11 @@ import FirmSelect from '../FirmSelect';
  * Create / edit a sale. `preset` can fix the customer and pre-pick an assigned
  * service (e.g. "Create sale" from the customer page).
  */
-export default function SaleDialog({ open, onClose, onSaved, sale, preset, invoiceMode = false }) {
+export default function SaleDialog({ open, onClose, onSaved, sale, preset, invoiceMode = false, onCreate, embedded = false, formId = 'sale-form', onSchedule }) {
   const { user, can } = useAuth();
   const editing = Boolean(sale?._id);
+  const assigning = Boolean(onCreate);
+  const canIncentive = assigning && can('incentives', 'manage');
   const [customers, setCustomers] = useState([]);
   const [services, setServices] = useState([]); // customer's assigned services
   const [allServices, setAllServices] = useState([]); // company master services
@@ -29,6 +31,7 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset, invoi
   const [f, setF] = useState({});
   const [additionalItems, setAdditionalItems] = useState([]);
   const [saving, setSaving] = useState(false);
+  const [incentiveEdited, setIncentiveEdited] = useState(false);
   const [customerFormOpen, setCustomerFormOpen] = useState(false);
   const [addingCustomer, setAddingCustomer] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
@@ -40,6 +43,7 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset, invoi
     setScheduleOpen(false);
     setScheduledTasks([]);
     setAdditionalItems([]);
+    setIncentiveEdited(false);
     const controller = new AbortController();
     setCustomers([]);
     api.get('/customers/options', { signal: controller.signal })
@@ -62,7 +66,13 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset, invoi
         if (!controller.signal.aborted) setServiceHint(`Could not load company services. ${errorMessage(error)}`);
       });
     api.get('/users', { params: { active: true } }).then((r) => setMembers(r.data.users));
-    api.get('/b2b').then((r) => setPartners(r.data.data.filter((p) => p.isActive || p._id === (sale?.b2bPartner?._id || sale?.b2bPartner)))).catch(() => setPartners([]));
+    api.get(assigning ? '/b2b/options' : '/b2b', { signal: controller.signal }).then((r) => {
+      if (controller.signal.aborted) return;
+      const options = assigning ? r.data.data : r.data.data.filter((p) => p.isActive || p._id === (sale?.b2bPartner?._id || sale?.b2bPartner));
+      setPartners(options);
+      if (assigning && preset?.b2bPartner) setF((current) => current.b2bPartner === preset.b2bPartner && current.b2bPercent === ''
+        ? { ...current, b2bPercent: options.find((partner) => partner._id === preset.b2bPartner)?.percentage ?? '' } : current);
+    }).catch(() => { if (!controller.signal.aborted) setPartners([]); });
     setF(
       editing
         ? {
@@ -72,8 +82,9 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset, invoi
           }
         : {
             customer: preset?.customer || '', customerService: preset?.customerService || '', service: preset?.service || '', gstNumber: preset?.gstNumber || '', title: preset?.title || '',
-            professionalFee: preset?.professionalFee ?? '', govtFee: '', saleDate: localToday(), soldBy: user._id,
-            b2bPartner: '', b2bPercent: '', referredBy: '', referralAmount: '', notes: '', receivedNow: '', receivedMode: 'Cash', receivedBank: '',
+            professionalFee: preset?.professionalFee ?? '', govtFee: '', saleDate: preset?.saleDate || localToday(), soldBy: user._id,
+            b2bPartner: preset?.b2bPartner || '', b2bPercent: preset?.b2bPercent ?? '', referredBy: preset?.referredBy || '', referralAmount: '',
+            notes: '', receivedNow: '', receivedMode: 'Cash', receivedBank: '', ...(assigning && { incentiveMember: '', incentive: '' }),
           }
     );
     return () => controller.abort();
@@ -92,10 +103,19 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset, invoi
       const list = r.data.customer.gsts || [];
       setGsts(list);
       // A customer with a single firm bills to it by default.
-      if (!editing && list.length === 1) setF((x) => (x.customerService || x.gstNumber ? x : { ...x, gstNumber: list[0].gstNumber }));
+      if (!assigning && !editing && list.length === 1) setF((x) => (x.customerService || x.gstNumber ? x : { ...x, gstNumber: list[0].gstNumber }));
     }).catch(() => {});
     return () => controller.abort();
-  }, [open, f.customer, editing]);
+  }, [open, f.customer, editing, assigning]);
+
+  useEffect(() => {
+    if (!open || !canIncentive || !f.service || !f.incentiveMember || incentiveEdited) return;
+    const controller = new AbortController();
+    api.get('/referrals/suggest-incentive', { params: { service: f.service, fee: Number(f.professionalFee) || 0 }, signal: controller.signal })
+      .then(({ data }) => { if (!controller.signal.aborted) setF((current) => ({ ...current, incentive: data.incentive })); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [open, canIncentive, f.service, f.incentiveMember, f.professionalFee, incentiveEdited]);
 
   const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
   const pickCustomer = (id) => {
@@ -183,7 +203,7 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset, invoi
 
   const submit = async (e) => {
     e.preventDefault();
-    if (customerFormOpen) return;
+    if (customerFormOpen || saving) return;
     setSaving(true);
     try {
       const payload = { ...f, professionalFee: Number(f.professionalFee) || 0, govtFee: Number(f.govtFee) || 0, referralAmount: f.referredBy?.trim() ? Number(f.referralAmount) || 0 : 0 };
@@ -192,10 +212,11 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset, invoi
           ({ title, service, customerService, professionalFee, govtFee }));
       }
       const createPath = additionalItems.length ? '/sales/batch' : '/sales';
-      const { data } = editing ? await api.put(`/sales/${sale._id}`, payload) : await api.post(createPath, payload);
+      if (assigning && !canIncentive) delete payload.incentiveMember;
+      const data = assigning ? await onCreate(payload) : (await (editing ? api.put(`/sales/${sale._id}`, payload) : api.post(createPath, payload))).data;
       toast.success(data.message);
       onSaved?.(data.data);
-      onClose();
+      if (!embedded) onClose();
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -236,14 +257,9 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset, invoi
     );
   }
 
-  return (
-    <Modal open={open} onClose={addingCustomer ? () => {} : onClose} size="lg" scroll title={editing ? `Edit Sale ${sale.saleNo}` : invoiceMode ? 'Create Invoice' : 'New Sale'} footer={
-      <>
-        <Button variant="secondary" onClick={onClose} disabled={addingCustomer}>Cancel</Button>
-        <Button type="submit" form="sale-form" loading={saving} disabled={customerFormOpen}>{editing ? 'Save Changes' : invoiceMode ? 'Create Invoice' : 'Create Sale'}</Button>
-      </>
-    }>
-      <form id="sale-form" onSubmit={submit} className="space-y-4">
+  const fields = (
+    <>
+      <form id={formId} onSubmit={submit} className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2">
           {customerFormOpen ? (
               <div className="space-y-3 rounded-lg border border-zinc-200 p-3">
@@ -261,7 +277,7 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset, invoi
           ) : (
             <Field label="Customer" required>
               {preset?.customer || editing ? (
-                <Input disabled value={customers.find((c) => c._id === f.customer)?.businessName || sale?.customer?.businessName || ''} />
+                <Input disabled value={preset?.customerName || customers.find((c) => c._id === f.customer)?.businessName || sale?.customer?.businessName || ''} />
               ) : (
               <SearchSelect width="w-full" options={customers.map((c) => ({ value: c._id, label: c.businessName }))} value={f.customer || 'all'}
                 onChange={pickCustomer} allLabel="Select customer…" placeholder="Search customer..."
@@ -269,8 +285,8 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset, invoi
               )}
             </Field>
           )}
-          <Field label="Service / Work" hint={serviceHint || 'Search assigned or company services, or choose Other work.'}>
-            <SearchSelect
+          <Field label="Service / Work" hint={assigning ? undefined : serviceHint || 'Search assigned or company services, or choose Other work.'}>
+            {assigning ? <Input disabled value={preset.serviceName} /> : <SearchSelect
               width="w-full"
               options={mainServiceOptions}
               value={currentService}
@@ -282,11 +298,11 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset, invoi
                 else if (value.startsWith('cs:')) pickAssignedService(value.slice(3));
                 else pickMasterService(value.slice(2));
               }}
-            />
+            />}
           </Field>
         </div>
-        <FirmSelect gsts={gsts} value={f.gstNumber} onChange={(v) => set('gstNumber', v)} customerName={customers.find((c) => c._id === f.customer)?.businessName}
-          disabled={Boolean(services.find((s) => s._id === f.customerService)?.gstNumber)} hint={services.find((s) => s._id === f.customerService)?.gstNumber ? 'Same firm as the assigned service.' : undefined} />
+        <FirmSelect gsts={assigning ? preset.gsts : gsts} value={f.gstNumber} onChange={(v) => set('gstNumber', v)} customerName={preset?.customerName || customers.find((c) => c._id === f.customer)?.businessName}
+          disabled={assigning || Boolean(services.find((s) => s._id === f.customerService)?.gstNumber)} hint={assigning || services.find((s) => s._id === f.customerService)?.gstNumber ? 'Same firm as the assigned service.' : undefined} />
         <Field label="Work / description" required>
           <Input required value={f.title || ''} onChange={(e) => set('title', e.target.value)} placeholder="e.g. GST filing — October" />
         </Field>
@@ -324,9 +340,9 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset, invoi
                 onClick={() => setAdditionalItems((items) => [...items, { key: crypto.randomUUID(), title: '', service: '', customerService: '', professionalFee: '', govtFee: '' }])}>
                 + Add service to invoice
               </Button>
-              {can('tasks', 'create') && (
+              {(embedded ? Boolean(onSchedule) : can('tasks', 'create')) && (
                 <Button type="button" size="sm" variant="secondary" disabled={!f.customer || customerFormOpen || saving}
-                  onClick={() => setScheduleOpen(true)}>
+                  onClick={onSchedule || (() => setScheduleOpen(true))}>
                   Schedule now
                 </Button>
               )}
@@ -386,9 +402,36 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset, invoi
             <BankSelect label="Received in" value={f.receivedBank} onChange={(v) => set('receivedBank', v)} disabled={!Number(f.receivedNow)} className="sm:col-span-2" />
           </div>
         )}
+        {canIncentive && <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Incentive to member">
+            <Select value={f.incentiveMember || ''} onChange={(event) => {
+              setIncentiveEdited(false);
+              setF((current) => ({ ...current, incentiveMember: event.target.value, incentive: '' }));
+            }}>
+              <option value="">No incentive</option>
+              {members.map((member) => <option key={member._id} value={member._id}>{member.name}</option>)}
+            </Select>
+          </Field>
+          <Field label="Incentive (₹)">
+            <Input type="number" min="0" step="any" disabled={!f.incentiveMember} value={f.incentive ?? ''} onChange={(event) => { setIncentiveEdited(true); set('incentive', event.target.value); }} />
+          </Field>
+        </div>}
         <Field label="Notes"><Textarea rows={2} value={f.notes || ''} onChange={(e) => set('notes', e.target.value)} /></Field>
       </form>
       {customerFormOpen && <form id="sale-quick-customer" onSubmit={addCustomer} />}
+    </>
+  );
+
+  if (embedded) return fields;
+
+  return (
+    <Modal open={open} onClose={addingCustomer || saving ? () => {} : onClose} size="lg" scroll title={editing ? `Edit Sale ${sale.saleNo}` : invoiceMode ? 'Create Invoice' : 'New Sale'} footer={
+      <>
+        <Button variant="secondary" onClick={onClose} disabled={addingCustomer || saving}>{assigning ? 'Back' : 'Cancel'}</Button>
+        <Button type="submit" form={formId} loading={saving} disabled={customerFormOpen}>{assigning ? 'Assign & add sale' : editing ? 'Save Changes' : invoiceMode ? 'Create Invoice' : 'Create Sale'}</Button>
+      </>
+    }>
+      {fields}
     </Modal>
   );
 }

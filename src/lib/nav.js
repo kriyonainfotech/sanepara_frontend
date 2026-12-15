@@ -1,5 +1,5 @@
 import {
-  LayoutDashboard, Users, Layers, CalendarClock, ListChecks, FileCheck2, BellRing,
+  LayoutDashboard, Users, Layers, CalendarClock, ListChecks, FileCheck2, BellRing, Phone,
   TrendingUp, Handshake, Wallet, Receipt, FileText, QrCode, UserCog, Clock,
   IndianRupee, Gift, BookOpen, BookCheck, Scale, ScrollText, ShieldCheck, MessageCircle, NotebookPen, CalendarDays, FileText as FileCheck, BarChart3, Building2, CalendarCheck, Landmark, ClipboardCheck,
 } from 'lucide-react';
@@ -22,6 +22,7 @@ export const NAV = [
     section: 'Operations',
     items: [
       { to: '/customers', label: 'Customers', icon: Users, ready: true, perm: ['customers', 'view'] },
+      { to: '/call-log', label: 'Call Log', icon: Phone, ready: true, perm: ['customers', 'view'] },
       { to: '/services', label: 'Services', icon: Layers, ready: true, perm: ['services', 'view'] },
       { to: '/schedule', label: 'Schedule Management', icon: CalendarClock, ready: true, perm: ['schedule', 'view'] },
       { to: '/tasks', label: 'Tasks Management', icon: NotebookPen, ready: true, roles: ['superadmin', 'admin'] },

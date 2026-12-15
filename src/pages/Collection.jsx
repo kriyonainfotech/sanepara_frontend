@@ -7,6 +7,8 @@ import useQuickAdd from '../lib/useQuickAdd';
 import { useAuth } from '../context/AuthContext';
 import { formatMoney, localToday, monthEndKey, monthLabel, shortDay } from '../lib/format';
 import PageHeader from '../components/PageHeader';
+import ExcelReportButton from '../components/ExcelReportButton';
+import { collectionExcelReport } from '../lib/excelReports';
 import StatCard from '../components/StatCard';
 import Card from '../components/ui/Card';
 import Button from '../components/ui/Button';
@@ -262,6 +264,7 @@ export default function Collection() {
   // Each day's expense limit is net business minus saving; spending more is allowed, only flagged.
   const todayRow = data?.days.find((d) => d.date === localToday());
   const selectedDay = summaryDate && data?.days.find((d) => d.date === summaryDate);
+  const reportDate = view === 'summary' ? summaryDate : '';
   const summary = selectedDay || t;
   const expenseLimit = selectedDay || todayRow || t;
   const overDays = t?.overDays || 0;
@@ -276,6 +279,7 @@ export default function Collection() {
               setSummaryDate('');
             }
           }} /></div>
+          <ExcelReportButton label="Collection Excel Report" filename={`collection-${reportDate || month}.xlsx`} load={() => collectionExcelReport(month, reportDate)} />
           {canManage && <Button variant="secondary" icon={Target} onClick={() => setGoalsOpen(true)}>Goals</Button>}
           {canManage && <Button variant="secondary" icon={Settings2} onClick={() => setSettingsOpen(true)}>Settings</Button>}
           {canCollect && can('sales', 'create') && <Button variant="secondary" icon={FileSpreadsheet} onClick={() => setImportOpen(true)}>Import Excel</Button>}

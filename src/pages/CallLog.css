@@ -1,0 +1,68 @@
+.call-log-page {
+  min-width: 0;
+  container: call-log / inline-size;
+}
+
+.call-log-filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 0.625rem 0.75rem;
+}
+
+.call-log-filters > * {
+  min-width: 0;
+}
+
+.call-log-column-headings {
+  display: none;
+}
+
+.call-log-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'client client'
+    'direction time'
+    'logger actions';
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+}
+
+.call-log-client { grid-area: client; }
+.call-log-direction { grid-area: direction; }
+.call-log-time { grid-area: time; justify-self: end; }
+.call-log-logger { grid-area: logger; }
+.call-log-actions { grid-area: actions; }
+
+.call-log-actions button {
+  width: 2.5rem;
+  height: 2.5rem;
+}
+
+@container call-log (min-width: 42rem) {
+  .call-log-filters {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .call-log-client-filter { width: 15rem; }
+  .call-log-member-filter { width: 11rem; }
+  .call-log-date-filter { width: 9rem; }
+
+  .call-log-column-headings,
+  .call-log-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.6fr) 6.5rem 5.5rem minmax(0, 1fr) 8.75rem;
+    grid-template-areas: 'client direction time logger actions';
+    gap: 0.5rem 0.75rem;
+  }
+
+  .call-log-time { justify-self: start; }
+  .call-log-logger-prefix, .call-log-time-zone { display: none; }
+
+  .call-log-actions button {
+    width: 2rem;
+    height: 2rem;
+  }
+}

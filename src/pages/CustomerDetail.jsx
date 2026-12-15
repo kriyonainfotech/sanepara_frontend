@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { ArrowLeft, Layers, Mail, MapPin, Pencil, Phone, Plus, Receipt, Trash2, UserPlus, UserRound, X } from 'lucide-react';
+import { ArrowLeft, ChevronUp, Layers, Mail, MapPin, Pencil, Phone, Plus, Receipt, Trash2, UserPlus, UserRound, X } from 'lucide-react';
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { formatDate, formatMoney, localToday, shiftMonth } from '../lib/format';
@@ -15,6 +15,7 @@ import Avatar from '../components/ui/Avatar';
 import Modal from '../components/ui/Modal';
 import EmptyState from '../components/ui/EmptyState';
 import ConfirmDialog from '../components/ui/ConfirmDialog';
+// import DeleteCustomersModal from '../components/DeleteCustomersModal';
 import Progress from '../components/ui/Progress';
 import { Field, Input, Select, Textarea } from '../components/ui/Field';
 import CustomerFormModal from '../components/CustomerFormModal';
@@ -99,129 +100,96 @@ function Info({ icon: Icon, label, value, mono }) {
   );
 }
 
-// Assigning a service can also create its sale: fees, sold by, B2B partner,
-// a referral person and the member's incentive are all set here.
 function AssignServiceModal({ open, onClose, customer, onAssigned }) {
   const { user, can } = useAuth();
   const canSale = can('sales', 'create');
-  const canIncentive = can('incentives', 'manage');
   const canManageSchedule = can('schedule', 'manage');
   const [services, setServices] = useState([]);
   const [members, setMembers] = useState([]);
-  const [partners, setPartners] = useState([]);
   const [serviceId, setServiceId] = useState('');
   const [gstNumber, setGstNumber] = useState(''); // firm the work is for
-  const [withSale, setWithSale] = useState(true);
   const [scheduleNow, setScheduleNow] = useState(false);
   const [schedule, setSchedule] = useState({});
-  const [f, setF] = useState({});
-  const [incentiveEdited, setIncentiveEdited] = useState(false);
+  const [saleSection, setSaleSection] = useState(null);
   const [saving, setSaving] = useState(false);
+  const schedulePanel = useRef(null);
 
   useEffect(() => {
     if (!open) return;
     setServiceId('');
     setGstNumber(customer?.gsts?.length === 1 ? customer.gsts[0].gstNumber : '');
-    setWithSale(canSale);
     setScheduleNow(false);
     setSchedule({ assignedTo: user._id, dueDate: localToday() });
-    setIncentiveEdited(false);
-    const partner = customer?.referredByPartner;
-    setF({
-      title: '', saleDate: localToday(), professionalFee: '', govtFee: '', soldBy: user._id,
-      b2bPartner: partner?._id || '', b2bPercent: partner?.percentage ?? '',
-      referredBy: partner?._id ? '' : customer?.referredBy || '', referralAmount: '',
-      incentiveMember: '', incentive: '',
-    });
+    setSaleSection(null);
     api.get('/services', { params: { active: true } }).then((r) => setServices(r.data.services));
-    if (canSale || canManageSchedule) {
+    if (canManageSchedule) {
       api.get('/users', { params: { active: true } }).then((r) => setMembers(r.data.users)).catch(() => setMembers([]));
-    }
-    if (canSale) {
-      api.get('/b2b/options').then((r) => {
-        setPartners(r.data.data);
-        // The customer's partner percentage, once the list (with %) has loaded.
-        if (partner?._id) setF((x) => (x.b2bPartner === partner._id && x.b2bPercent === '' ? { ...x, b2bPercent: r.data.data.find((p) => p._id === partner._id)?.percentage ?? '' } : x));
-      }).catch(() => setPartners([]));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   const selected = services.find((s) => s._id === serviceId);
   const willSchedule = scheduleNow && Boolean(selected?.tasks.length);
-  const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
-  const pickService = (id) => {
-    setServiceId(id);
-    const s = services.find((x) => x._id === id);
-    setF((x) => ({ ...x, title: s?.name || '', professionalFee: s?.price || '' }));
-  };
-  const pickPartner = (id) => setF((x) => ({ ...x, b2bPartner: id, b2bPercent: partners.find((p) => p._id === id)?.percentage ?? '' }));
-
-  // Suggested incentive from the incentive rules, until it is typed over.
-  useEffect(() => {
-    if (!open || !withSale || !canIncentive || !serviceId || !f.incentiveMember || incentiveEdited) return;
-    let live = true;
-    api.get('/referrals/suggest-incentive', { params: { service: serviceId, fee: Number(f.professionalFee) || 0 } })
-      .then((r) => live && setF((x) => ({ ...x, incentive: r.data.incentive })))
-      .catch(() => {});
-    return () => { live = false; };
-  }, [open, withSale, canIncentive, serviceId, f.incentiveMember, f.professionalFee, incentiveEdited]);
-
-  const fee = Number(f.professionalFee) || 0;
-  const total = fee + (Number(f.govtFee) || 0);
-  const commission = f.b2bPartner ? (fee * (Number(f.b2bPercent) || 0)) / 100 : 0;
-  const referral = f.referredBy?.trim() ? Number(f.referralAmount) || 0 : 0;
-  const incentive = f.incentiveMember ? Number(f.incentive) || 0 : 0;
-
-  const submit = async () => {
-    if (withSale && total <= 0) return toast.error('Enter the professional fee and/or government fee');
+  const includeSale = canSale && Boolean(selected) && saleSection !== null;
+  const addSale = includeSale && saleSection === 'open';
+  const saveAssignment = async (sale) => {
     if (willSchedule && (!schedule.assignedTo || !schedule.dueDate || schedule.dueDate < localToday())) {
-      return toast.error('Select a team member and a valid due date');
+      throw new Error('Select a team member and a valid due date');
     }
     setSaving(true);
     try {
-      const sale = withSale ? {
-        ...f,
-        referredBy: f.referredBy?.trim() || '',
-        referralAmount: referral,
-        incentiveMember: canIncentive ? f.incentiveMember : '',
-      } : undefined;
       const path = `/customers/${customer._id}/services`;
       const { data } = await api.post(willSchedule ? `${path}/assign-and-schedule` : path, { serviceId, gstNumber, sale, ...(willSchedule && { schedule }) });
-      const result = data.sale ? `Service assigned and sale ${data.sale.saleNo} created` : 'Service assigned';
-      toast.success(data.scheduledCount ? `${result}. ${data.scheduledCount} tasks scheduled.` : result);
+      const result = data.saleCount > 1
+        ? `Service assigned and ${data.saleCount} items added to the invoice`
+        : data.sale ? `Service assigned and sale ${data.sale.saleNo} created` : 'Service assigned';
+      return { data: data.sale, message: data.scheduledCount ? `${result}. ${data.scheduledCount} tasks scheduled.` : result };
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const submit = async () => {
+    if (saving) return;
+    try {
+      const result = await saveAssignment();
+      toast.success(result.message);
       onAssigned();
       onClose();
     } catch (err) {
       toast.error(errorMessage(err));
-    } finally {
-      setSaving(false);
     }
   };
 
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={() => { if (!saving) onClose(); }}
       size="lg"
       scroll
       title="Assign service"
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button onClick={submit} disabled={!serviceId} loading={saving}>{willSchedule ? (withSale ? 'Assign, schedule & create sale' : 'Assign & schedule') : withSale ? 'Assign & create sale' : 'Assign'}</Button>
+          <Button variant="secondary" onClick={onClose} disabled={saving}>Cancel</Button>
+          {addSale ? (
+            <Button type="submit" form="assigned-sale-form" loading={saving}>Assign &amp; add sale</Button>
+          ) : includeSale ? (
+            <Button type="button" onClick={() => setSaleSection('open')}>Review sale</Button>
+          ) : (
+            <Button onClick={submit} disabled={!serviceId} loading={saving}>{willSchedule ? 'Assign & schedule' : 'Assign'}</Button>
+          )}
         </>
       }
     >
       <Field label="Service">
-        <Select value={serviceId} onChange={(e) => pickService(e.target.value)}>
+        <Select value={serviceId} onChange={(e) => setServiceId(e.target.value)} disabled={saving}>
           <option value="">Select a service…</option>
           {services.map((s) => (
             <option key={s._id} value={s._id}>{s.name}</option>
           ))}
         </Select>
       </Field>
-      <FirmSelect gsts={customer?.gsts} value={gstNumber} onChange={setGstNumber} customerName={customer?.businessName} className="mt-4" hint="The work and its sale are in this firm’s name." />
+      <FirmSelect gsts={customer?.gsts} value={gstNumber} onChange={setGstNumber} customerName={customer?.businessName} className="mt-4" hint="The work and its sale are in this firm’s name." disabled={saving} />
       {selected && (
         <div className="mt-4 rounded-lg border border-zinc-200 bg-zinc-50 p-4">
           <div className="mb-2 text-xs font-medium text-zinc-500">{selected.tasks.length} tasks included</div>
@@ -234,7 +202,7 @@ function AssignServiceModal({ open, onClose, customer, onAssigned }) {
             ))}
           </ol>
           {selected.tasks.length > 0 && (
-            <div className="mt-4 border-t border-zinc-200 pt-3">
+            <div ref={schedulePanel} className="mt-4 border-t border-zinc-200 pt-3">
               <label className="flex items-center gap-2 text-sm font-medium">
                 <input type="checkbox" checked={scheduleNow} onChange={(e) => setScheduleNow(e.target.checked)} className="h-4 w-4 accent-zinc-900" />
                 Schedule all tasks now
@@ -256,67 +224,36 @@ function AssignServiceModal({ open, onClose, customer, onAssigned }) {
           )}
         </div>
       )}
-
       {canSale && selected && (
-        <div className="mt-4 rounded-lg border border-zinc-200 p-4">
-          <label className="flex items-center gap-2 text-sm font-medium">
-            <input type="checkbox" checked={withSale} onChange={(e) => setWithSale(e.target.checked)} className="h-4 w-4 rounded border-zinc-300 accent-zinc-900" />
-            Create sale entry
-          </label>
-          {withSale && (
-            <div className="mt-4 space-y-4">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Work" className="sm:col-span-2"><Input value={f.title} onChange={set('title')} placeholder={selected.name} /></Field>
-                <Field label="Professional fee (₹)"><Input type="number" min="0" step="any" value={f.professionalFee} onChange={set('professionalFee')} /></Field>
-                <Field label="Government fee (₹)"><Input type="number" min="0" step="any" value={f.govtFee} onChange={set('govtFee')} /></Field>
-                <Field label="Sale date"><Input type="date" value={f.saleDate} onChange={set('saleDate')} /></Field>
-                <Field label="Sold by">
-                  <Select value={f.soldBy} onChange={set('soldBy')}>
-                    <option value="">—</option>
-                    {members.map((m) => <option key={m._id} value={m._id}>{m.name}</option>)}
-                  </Select>
-                </Field>
-              </div>
-
-              <div className="grid gap-4 border-t border-zinc-100 pt-4 sm:grid-cols-2">
-                <Field label="B2B partner">
-                  <Select value={f.b2bPartner} onChange={(e) => pickPartner(e.target.value)}>
-                    <option value="">No partner</option>
-                    {partners.map((p) => <option key={p._id} value={p._id}>{p.name}{p.firmName ? ` — ${p.firmName}` : ''} ({p.percentage}%)</option>)}
-                  </Select>
-                </Field>
-                <Field label="Partner %" hint={f.b2bPartner ? `Commission ${formatMoney(commission)}` : undefined}>
-                  <Input type="number" min="0" max="100" step="any" disabled={!f.b2bPartner} value={f.b2bPercent} onChange={set('b2bPercent')} />
-                </Field>
-                <Field label="Referred by (person)"><Input value={f.referredBy} onChange={set('referredBy')} placeholder="Name, if a person referred it" /></Field>
-                <Field label="Amount for referral person (₹)">
-                  <Input type="number" min="0" step="any" disabled={!f.referredBy?.trim()} value={f.referralAmount} onChange={set('referralAmount')} />
-                </Field>
-                {canIncentive && (
-                  <>
-                    <Field label="Incentive to member">
-                      <Select value={f.incentiveMember} onChange={(e) => { setIncentiveEdited(false); setF((x) => ({ ...x, incentiveMember: e.target.value, incentive: '' })); }}>
-                        <option value="">No incentive</option>
-                        {members.map((m) => <option key={m._id} value={m._id}>{m.name}</option>)}
-                      </Select>
-                    </Field>
-                    <Field label="Incentive (₹)" hint={f.incentiveMember && !incentiveEdited ? 'As per incentive rules — you can change it' : undefined}>
-                      <Input type="number" min="0" step="any" disabled={!f.incentiveMember} value={f.incentive} onChange={(e) => { setIncentiveEdited(true); set('incentive')(e); }} />
-                    </Field>
-                  </>
-                )}
-              </div>
-
-              <div className="grid grid-cols-2 gap-x-4 gap-y-1 rounded-lg bg-zinc-50 p-3 text-sm sm:grid-cols-3">
-                <div className="text-zinc-500">Total bill</div><div className="text-right font-semibold tabular-nums sm:col-span-2">{formatMoney(total)}</div>
-                {commission > 0 && <><div className="text-zinc-500">B2B commission</div><div className="text-right tabular-nums sm:col-span-2">− {formatMoney(commission)}</div></>}
-                {referral > 0 && <><div className="text-zinc-500">Referral person</div><div className="text-right tabular-nums sm:col-span-2">− {formatMoney(referral)}</div></>}
-                {incentive > 0 && <><div className="text-zinc-500">Incentive</div><div className="text-right tabular-nums sm:col-span-2">− {formatMoney(incentive)}</div></>}
-                <div className="border-t border-zinc-200 pt-1 font-medium">Firm keeps (of professional fee)</div>
-                <div className="border-t border-zinc-200 pt-1 text-right font-semibold tabular-nums sm:col-span-2">{formatMoney(fee - commission - referral - incentive)}</div>
-              </div>
-            </div>
-          )}
+        <div className="mt-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" variant="secondary" size="sm" icon={addSale ? ChevronUp : Plus} aria-expanded={addSale} aria-controls="assigned-sale-details" disabled={saving} onClick={() => setSaleSection(addSale ? 'closed' : 'open')}>
+              {addSale ? 'Hide sale details' : includeSale ? 'Show sale details' : 'Add sale'}
+            </Button>
+            {includeSale && <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={() => setSaleSection(null)}>Remove sale</Button>}
+          </div>
+          <section id="assigned-sale-details" aria-label="Sale details" hidden={!addSale} className="mt-3 rounded-lg border border-zinc-200 p-4">
+            {saleSection && (
+              <SaleDialog
+                key={`${serviceId}:${gstNumber}`}
+                open={open}
+                embedded
+                formId="assigned-sale-form"
+                onCreate={saveAssignment}
+                onSaved={(sale) => { onAssigned(sale); onClose(); }}
+                onSchedule={selected.tasks.length ? () => {
+                  setScheduleNow(true);
+                  schedulePanel.current?.scrollIntoView({ block: 'nearest' });
+                } : undefined}
+                preset={{
+                  customer: customer._id, customerName: customer.businessName, service: serviceId, serviceName: selected.name,
+                  title: selected.name, professionalFee: selected.price, gstNumber, gsts: customer.gsts,
+                  b2bPartner: customer.referredByPartner?._id, b2bPercent: customer.referredByPartner?.percentage,
+                  referredBy: customer.referredByPartner?._id ? '' : customer.referredBy,
+                }}
+              />
+            )}
+          </section>
         </div>
       )}
     </Modal>
@@ -396,6 +333,7 @@ export default function CustomerDetail() {
   const removeCustomer = async () => {
     setDeleting(true);
     try {
+      // await api.post('/customers/bulk-delete', { ids: [id], mode });
       await api.delete(`/customers/${id}`);
       toast.success('Customer deleted');
       navigate('/customers');
@@ -441,7 +379,10 @@ export default function CustomerDetail() {
             </p>
           </div>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <Link to={`/call-log?customer=${id}`} className="inline-flex h-9 items-center gap-2 rounded-lg border border-zinc-200 bg-white px-4 text-sm font-medium text-zinc-700 shadow-sm hover:bg-zinc-50">
+            <Phone className="h-4 w-4" /> Call Log
+          </Link>
           {can('customers', 'edit') && <Button variant="secondary" icon={Pencil} onClick={() => setEditOpen(true)}>Edit</Button>}
           {can('customers', 'delete') && <Button variant="secondary" icon={Trash2} onClick={() => setConfirmDelete(true)} className="hover:!text-red-600">Delete</Button>}
         </div>
@@ -554,7 +495,10 @@ export default function CustomerDetail() {
         }))}
       />}
       <CustomerFormModal open={editOpen} onClose={() => setEditOpen(false)} customer={customer} onSaved={load} />
-      <AssignServiceModal open={assignOpen} onClose={() => setAssignOpen(false)} customer={customer} onAssigned={load} />
+      <AssignServiceModal open={assignOpen} onClose={() => setAssignOpen(false)} customer={customer} onAssigned={(sale) => {
+        load();
+        if (sale) setAccountKey((key) => key + 1);
+      }} />
       <ConfirmDialog
         open={!!removing}
         onClose={() => setRemoving(null)}
@@ -564,6 +508,11 @@ export default function CustomerDetail() {
         confirmText="Remove"
         message={removing && `${removing.service?.name || 'This service'} will be removed from ${customer.businessName} along with its pending tasks.${removing.billing ? ` Its sale entry of ${formatMoney(removing.billing.amount)} will also be deleted.` : ''}`}
       />
+      {/*
+      {confirmDelete && (
+        <DeleteCustomersModal count={1} onClose={() => setConfirmDelete(false)} onConfirm={removeCustomer} loading={deleting} />
+      )}
+      */}
       <ConfirmDialog
         open={confirmDelete}
         onClose={() => setConfirmDelete(false)}

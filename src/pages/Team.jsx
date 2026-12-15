@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { History, Pencil, Plus, Trash2, UserCog } from 'lucide-react';
+import { History, Pencil, Plus, ShieldCheck, Trash2, UserCog } from 'lucide-react';
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { formatDate, formatMoney, ROLE_LABEL } from '../lib/format';
@@ -204,6 +205,7 @@ export default function Team() {
   const canDelete = (u) => can('team', 'delete') && (isSuperAdmin || u.role === 'team') && u._id !== me._id;
   const actions = (u) => (
     <>
+      {isSuperAdmin && u.role !== 'superadmin' && <Link to={`/settings/permissions?member=${u._id}`} title="Permissions" aria-label={`Permissions for ${u.name}`} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 focus-visible:ring-2 focus-visible:ring-brand-500/40"><ShieldCheck className="h-4 w-4" /></Link>}
       {isSuperAdmin && <Button variant="ghost" size="icon" onClick={() => setActivityMember(u)} title="Activity Log" aria-label={`Activity Log for ${u.name}`}><History className="h-4 w-4" /></Button>}
       {canEdit(u) && <Button variant="ghost" size="icon" onClick={() => openForm(u)} title="Edit"><Pencil className="h-4 w-4" /></Button>}
       {canDelete(u) && <Button variant="ghost" size="icon" onClick={() => setDeleting(u)} title="Delete" className="hover:!text-red-600"><Trash2 className="h-4 w-4" /></Button>}
