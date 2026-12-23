@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Banknote, Download, FileSpreadsheet, FileText, IndianRupee, Landmark, Plus, Receipt, Search, TrendingUp, Wallet } from 'lucide-react';
-import { api } from '../lib/api';
+import { api, errorMessage } from '../lib/api';
 import useQuickAdd from '../lib/useQuickAdd';
 import { useAuth } from '../context/AuthContext';
-import { formatMoney, localToday, longDay, shortDay } from '../lib/format';
+import { formatMoney, localToday, shortDay } from '../lib/format';
 import { SALE_STATUS_TONE } from '../lib/sales';
 import PageHeader from '../components/PageHeader';
 import ExcelReportButton from '../components/ExcelReportButton';
@@ -61,8 +61,11 @@ function SalesTab({ month, date, refreshKey, onOpen, onCollect, canCollect, onPa
 
   useEffect(() => { setSelected([]); }, [refreshKey]);
   useEffect(() => { const t = setTimeout(() => setQ(search), 300); return () => clearTimeout(t); }, [search]);
-  useEffect(() => { if (can('b2b', 'view')) api.get('/b2b').then((r) => setPartners(r.data.data)); }, [can]);
-  useEffect(() => { api.get('/services', { params: { active: true } }).then((r) => setServices(r.data.services || [])).catch(() => setServices([])); }, []);
+  useEffect(() => {
+    if (can('b2b', 'view')) api.get('/b2b').then((r) => setPartners(r.data.data)).catch(() => setPartners([]));
+    else setPartners([]);
+  }, [can]);
+  useEffect(() => { api.get('/services/sale-options').then((r) => setServices(r.data.services || [])).catch(() => setServices([])); }, []);
   useEffect(() => {
     const controller = new AbortController();
     setData(null);
@@ -143,7 +146,7 @@ function SalesTab({ month, date, refreshKey, onOpen, onCollect, canCollect, onPa
             </Select>
           </div>
         )}
-        <ExcelReportButton label="Sales Excel Report" filename={`${gstSales ? 'gst-sales' : 'sales'}-${date || effectiveMonth}.xlsx`} load={() => salesExcelReport(saleFilters(search))} />
+        <ExcelReportButton label="Sales Excel Report" filename={`${gstSales ? 'gst-sales' : 'sales'}-${date || effectiveMonth}.xlsx`} load={() => salesExcelReport(saleFilters(q))} />
       </div>
       {canCollect && selected.length > 0 && (
         <div className="sticky top-0 z-10 mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-2 shadow-sm">
@@ -155,6 +158,9 @@ function SalesTab({ month, date, refreshKey, onOpen, onCollect, canCollect, onPa
             <Button size="sm" icon={IndianRupee} onClick={() => setReceiving(true)}>Collect selected</Button>
           </div>
         </div>
+      )}
+      {s && s.count > data.data.length && (
+        <p className="mb-3 text-sm text-zinc-600">Showing the latest {data.data.length.toLocaleString('en-IN')} of {s.count.toLocaleString('en-IN')} matching sales. Use the Excel report for the full list.</p>
       )}
       <Card className="overflow-hidden">
         {!data ? <Spinner /> : data.error ? (
