@@ -236,7 +236,7 @@ export default function SaleDialog({ open, onClose, onSaved, sale, preset, invoi
   };
 
   const taskMembers = [user, ...members.filter((member) =>
-    member._id !== user._id && (user.role === 'superadmin' || (user.role === 'admin' && member.role === 'team'))
+    member._id !== user._id && (user.role === 'superadmin' || ((can('tasks', 'create') || can('schedule', 'manage')) && member.role === 'team'))
   )];
   const customerTasks = scheduledTasks.filter((task) => task.client?._id === f.customer);
 

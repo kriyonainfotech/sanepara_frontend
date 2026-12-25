@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import toast from 'react-hot-toast';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { errorMessage } from '../lib/api';
 import Button from '../components/ui/Button';
@@ -9,6 +9,7 @@ import { Field, Input } from '../components/ui/Field';
 export default function Login() {
   const { login } = useAuth();
   const [form, setForm] = useState({ email: '', password: '' });
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const submit = async (e) => {
@@ -59,7 +60,27 @@ export default function Login() {
               <Input type="email" required autoFocus placeholder="you@sanepara.com" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="h-10" />
             </Field>
             <Field label="Password">
-              <Input type="password" required placeholder="••••••••" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="h-10" />
+              <div className="relative">
+                <Input
+                  type={showPassword ? 'text' : 'password'}
+                  noCapitalize
+                  autoComplete="current-password"
+                  required
+                  placeholder="••••••••"
+                  value={form.password}
+                  onChange={(e) => setForm({ ...form, password: e.target.value })}
+                  className="h-10 pr-10"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-pressed={showPassword}
+                  className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-r-lg text-zinc-400 transition-colors hover:text-zinc-600 focus:outline-none focus-visible:text-zinc-700"
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
             </Field>
             <Button type="submit" loading={loading} className="h-10 w-full justify-center">
               Sign in {!loading && <ArrowRight className="h-4 w-4" />}

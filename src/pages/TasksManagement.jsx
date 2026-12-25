@@ -32,7 +32,7 @@ const TAB_KEY = 'tasks-tab';
 
 export default function TasksManagement() {
   const { user, can, isSuperAdmin } = useAuth();
-  const canEdit = isSuperAdmin || user.role === 'admin';
+  const canEdit = can('tasks', 'edit');
   const tabs = isSuperAdmin ? TABS : TABS.filter(({ key }) => key !== 'Superadmin' && key !== 'Admin');
   const [tab, setTab] = useState(() => (tabs.some((t) => t.key === localStorage.getItem(TAB_KEY)) ? localStorage.getItem(TAB_KEY) : 'All'));
   const [saUser, setSaUser] = useState('');

@@ -25,7 +25,7 @@ export const NAV = [
       { to: '/call-log', label: 'Call Log', icon: Phone, ready: true, perm: ['customers', 'view'] },
       { to: '/services', label: 'Services', icon: Layers, ready: true, perm: ['services', 'view'] },
       { to: '/schedule', label: 'Schedule Management', icon: CalendarClock, ready: true, perm: ['schedule', 'view'] },
-      { to: '/tasks', label: 'Tasks Management', icon: NotebookPen, ready: true, roles: ['superadmin', 'admin'] },
+      { to: '/tasks', label: 'Tasks Management', icon: NotebookPen, ready: true, perm: ['tasks', 'view'] },
       { to: '/support-queries', label: 'Support Queries', icon: MessageCircle, ready: true, superAdmin: true },
       { to: '/my-tasks', label: 'My Tasks', icon: ListChecks, ready: true },
       { to: '/daily-tasks', label: 'Daily Tasks', icon: CalendarDays, ready: true, perm: ['tasks', 'rituals'] },
